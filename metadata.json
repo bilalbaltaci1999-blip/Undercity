@@ -1,0 +1,6 @@
+{
+  "name": "UNDERCITY",
+  "description": "12×12 km gerçek zamanlı 3D açık dünya şehir oyunu. 21 bağlı bölge, dinamik gündüz-gece döngüsü, hava durumu, araç ve motosiklet sürüşü, GPS rota ve mobil kontroller.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

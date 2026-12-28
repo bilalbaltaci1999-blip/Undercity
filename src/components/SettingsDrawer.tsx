@@ -1,0 +1,243 @@
+import { X, Volume2, VolumeX } from 'lucide-react';
+import {
+  GRAPHICS_PROFILES,
+  GraphicsQuality,
+  HudSnapshot,
+  TimePreset,
+  WeatherMode,
+} from '../game/types';
+
+interface SettingsDrawerProps {
+  hud: HudSnapshot;
+  showTouchControls: boolean;
+  onToggleTouchControls: () => void;
+  onClose: () => void;
+  onSetQuality: (q: GraphicsQuality) => void;
+  onSetWeather: (w: WeatherMode) => void;
+  onSetTimePreset: (t: TimePreset) => void;
+  onSetTimeOfDay: (h: number) => void;
+  onSetAutoTime: (enabled: boolean) => void;
+  onToggleMute: () => void;
+  onTrimCache: () => void;
+}
+
+export function SettingsDrawer({
+  hud,
+  showTouchControls,
+  onToggleTouchControls,
+  onClose,
+  onSetQuality,
+  onSetWeather,
+  onSetTimePreset,
+  onSetTimeOfDay,
+  onSetAutoTime,
+  onToggleMute,
+  onTrimCache,
+}: SettingsDrawerProps) {
+  const formatClock = (h: number) => {
+    const hrs = Math.floor(h) % 24;
+    const mins = Math.floor((h % 1) * 60);
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/60">
+      <div className="hud-panel-solid w-full max-w-sm h-full flex flex-col border-l border-white/10">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+          <h2 className="font-display text-lg font-semibold text-white">Ayarlar</h2>
+          <button
+            onClick={onClose}
+            className="p-2 text-zinc-400 hover:text-white rounded hover:bg-white/10 cursor-pointer"
+            aria-label="Kapat"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
+          {/* Graphics Quality */}
+          <section>
+            <div className="text-xs font-medium text-zinc-400 mb-2">Grafik Kalitesi</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+                <button
+                  key={q}
+                  onClick={() => onSetQuality(q)}
+                  className={`py-2.5 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+                    hud.quality === q
+                      ? 'bg-red-600 border-red-500 text-white'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  {GRAPHICS_PROFILES[q].label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-500 mt-2">
+              Çözünürlük, gölge kalitesi, yüklenen bölge yarıçapı, trafik yoğunluğu ve görüş mesafesini gerçekten değiştirir.
+            </p>
+          </section>
+
+          {/* Weather */}
+          <section>
+            <div className="text-xs font-medium text-zinc-400 mb-2">Hava Durumu</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['clear', 'Açık'],
+                  ['cloudy', 'Bulutlu'],
+                  ['rain', 'Yağmur'],
+                ] as Array<[WeatherMode, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => onSetWeather(id)}
+                  className={`py-2.5 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+                    hud.weather === id
+                      ? 'bg-red-600 border-red-500 text-white'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Time of Day */}
+          <section>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-zinc-400">Saat</span>
+              <span className="text-xs font-mono-num text-white">{formatClock(hud.timeOfDay)}</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 mb-3">
+              {(
+                [
+                  ['dawn', 'Şafak'],
+                  ['day', 'Gündüz'],
+                  ['sunset', 'Gün B.'],
+                  ['night', 'Gece'],
+                ] as Array<[TimePreset, string]>
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  onClick={() => onSetTimePreset(preset)}
+                  className="py-2 text-xs font-medium bg-white/5 border border-white/10 hover:bg-white/10 text-zinc-200 rounded cursor-pointer"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={23.95}
+              step={0.05}
+              value={hud.timeOfDay}
+              onChange={(e) => onSetTimeOfDay(parseFloat(e.target.value))}
+              className="uc-range w-full"
+            />
+            <label className="flex items-center justify-between mt-3 text-xs text-zinc-300 cursor-pointer">
+              <span>Otomatik Gündüz / Gece</span>
+              <input
+                type="checkbox"
+                checked={hud.autoTime}
+                onChange={(e) => onSetAutoTime(e.target.checked)}
+                className="accent-red-600 w-4 h-4"
+              />
+            </label>
+          </section>
+
+          {/* Controls & Audio */}
+          <section className="space-y-3 border-t border-white/10 pt-5">
+            <button
+              onClick={onToggleMute}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
+            >
+              <span>Ses Efektleri</span>
+              <span className="flex items-center gap-1.5">
+                {hud.muted ? <VolumeX className="w-4 h-4 text-zinc-500" /> : <Volume2 className="w-4 h-4 text-red-400" />}
+                {hud.muted ? 'Kapalı' : 'Açık'}
+              </span>
+            </button>
+
+            <button
+              onClick={onToggleTouchControls}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
+            >
+              <span>Dokunmatik Kontroller</span>
+              <span className={showTouchControls ? 'text-red-400' : 'text-zinc-500'}>
+                {showTouchControls ? 'Açık' : 'Otomatik / Kapalı'}
+              </span>
+            </button>
+          </section>
+
+          {/* Real Measured Performance Metrics */}
+          <section className="border-t border-white/10 pt-5">
+            <div className="text-xs font-medium text-zinc-400 mb-2.5">Anlık Performans Ölçümü</div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs font-mono-num">
+              <div className="flex justify-between text-zinc-400">
+                <span>FPS</span>
+                <span className="text-white">{hud.fps}</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Kare</span>
+                <span className="text-white">{hud.frameMs} ms</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Bölüm</span>
+                <span className="text-white">{hud.activeChunks} hücre</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Çizim</span>
+                <span className="text-white">{hud.drawCalls}</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Geometri</span>
+                <span className="text-white">{hud.geometries}</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Doku</span>
+                <span className="text-white">{hud.textures}</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Trafik</span>
+                <span className="text-white">{hud.trafficActive} araç</span>
+              </div>
+              <div className="flex justify-between text-zinc-400">
+                <span>Yaya</span>
+                <span className="text-white">{hud.npcActive} NPC</span>
+              </div>
+              {hud.jsHeapMb !== null && (
+                <div className="flex justify-between text-zinc-400 col-span-2">
+                  <span>JS Bellek</span>
+                  <span className="text-white">{hud.jsHeapMb} MB</span>
+                </div>
+              )}
+              <div className="flex justify-between text-zinc-400 col-span-2">
+                <span>Koordinat</span>
+                <span className="text-white">
+                  X:{Math.round(hud.x)} · Y:{Math.round(hud.y)} · Z:{Math.round(hud.z)}
+                </span>
+              </div>
+            </div>
+            <button
+              onClick={onTrimCache}
+              className="mt-3 w-full py-2 text-xs font-medium text-zinc-200 bg-white/5 border border-white/10 hover:bg-white/10 rounded cursor-pointer"
+            >
+              Bölge Önbelleğini Yenile
+            </button>
+          </section>
+
+          {/* Keyboard reference */}
+          <section className="border-t border-white/10 pt-4 text-[11px] text-zinc-500 space-y-1">
+            <div>WASD / Oklar: Hareket ve sürüş</div>
+            <div>Shift: Koşma · Boşluk: Zıplama / El freni</div>
+            <div>E: Araca bin / in / Atölye · C: Kamera</div>
+            <div>H: Korna · M: Tam Harita · Fare sürükle: Kamera</div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

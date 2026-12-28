@@ -1,0 +1,315 @@
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type WeatherMode = 'clear' | 'cloudy' | 'rain';
+export type TimePreset = 'dawn' | 'day' | 'sunset' | 'night';
+export type CameraMode = 'follow' | 'far' | 'hood';
+export type VehicleKind = 'coupe' | 'sedan' | 'moto';
+
+export type DistrictId =
+  | 'downtown'
+  | 'skyscrapers'
+  | 'financial'
+  | 'residential'
+  | 'oldtown'
+  | 'villas'
+  | 'industrial'
+  | 'logistics'
+  | 'beach'
+  | 'marina'
+  | 'airport'
+  | 'mall'
+  | 'highway'
+  | 'mountains'
+  | 'forest'
+  | 'villages'
+  | 'dealership'
+  | 'tuning'
+  | 'raceway'
+  | 'nightlife'
+  | 'park';
+
+export interface DistrictDef {
+  id: DistrictId;
+  name: string;
+  shortDesc: string;
+  x: number;
+  z: number;
+  radius: number;
+  buildingDensity: number; // 0..1
+  minHeight: number;
+  maxHeight: number;
+  trafficDensity: number; // 0..1
+  treeDensity: number; // 0..1
+  mapColor: string;
+  zoneType:
+    | 'core'
+    | 'highrise'
+    | 'commercial'
+    | 'residential'
+    | 'oldtown'
+    | 'villa'
+    | 'industrial'
+    | 'logistics'
+    | 'beach'
+    | 'marina'
+    | 'airport'
+    | 'mall'
+    | 'highway'
+    | 'mountain'
+    | 'forest'
+    | 'village'
+    | 'dealership'
+    | 'tuning'
+    | 'raceway'
+    | 'nightlife'
+    | 'park';
+}
+
+export interface WorldPoint {
+  x: number;
+  z: number;
+}
+
+export interface RoadNode {
+  id: number;
+  x: number;
+  z: number;
+  y: number;
+  isIntersection: boolean;
+  hasTrafficLight: boolean;
+  neighbors: number[];
+}
+
+export interface RoadSegment {
+  id: number;
+  a: number;
+  b: number;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  width: number;
+  lanes: number;
+  kind: 'highway' | 'arterial' | 'street' | 'coastal' | 'mountain' | 'race' | 'runway';
+  length: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  oneWay?: boolean;
+}
+
+export interface AABB2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  maxY: number;
+}
+
+export interface InteractablePOI {
+  id: string;
+  kind: 'dealership' | 'tuning' | 'garage' | 'raceway' | 'airport' | 'marina';
+  label: string;
+  actionLabel: string;
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface VehicleSpec {
+  kind: VehicleKind;
+  name: string;
+  subtitle: string;
+  maxSpeed: number; // m/s
+  accel: number;
+  brake: number;
+  turnRate: number;
+  length: number;
+  width: number;
+  height: number;
+  defaultColor: number;
+}
+
+export interface GraphicsConfig {
+  id: GraphicsQuality;
+  label: string;
+  pixelRatioMax: number;
+  shadows: boolean;
+  shadowMapSize: number;
+  shadowRange: number;
+  chunkRadius: number;
+  fogNear: number;
+  fogFar: number;
+  cameraFar: number;
+  trafficCount: number;
+  npcCount: number;
+  rainCount: number;
+  treesPerChunkFactor: number;
+}
+
+export interface HudSnapshot {
+  started: boolean;
+  x: number;
+  y: number;
+  z: number;
+  heading: number; // radians
+  speedKmh: number;
+  districtId: DistrictId;
+  districtName: string;
+  discoveredCount: number;
+  totalDistricts: number;
+  inVehicle: boolean;
+  vehicleKind: VehicleKind | null;
+  vehicleName: string | null;
+  gear: string;
+  timeOfDay: number; // 0..24
+  weather: WeatherMode;
+  quality: GraphicsQuality;
+  autoTime: boolean;
+  muted: boolean;
+  cameraMode: CameraMode;
+  fps: number;
+  frameMs: number;
+  activeChunks: number;
+  drawCalls: number;
+  triangles: number;
+  prompt: {
+    type: 'vehicle' | 'poi';
+    label: string;
+    action: string;
+    poiId?: string;
+    poiKind?: InteractablePOI['kind'];
+  } | null;
+  gpsTargetName: string | null;
+  gpsDistanceM: number | null;
+  isNight: boolean;
+  nearbyVehicles: Array<{ x: number; z: number; kind: VehicleKind }>;
+  gpsRoute: WorldPoint[];
+  discoveredIds: DistrictId[];
+  geometries: number;
+  textures: number;
+  jsHeapMb: number | null;
+  trafficActive: number;
+  npcActive: number;
+  raceLapActive: boolean;
+  raceLapTime: number;
+  raceBestLap: number | null;
+  vehicleSurface: string;
+}
+
+export interface InputState {
+  forward: number; // 0..1
+  backward: number; // 0..1
+  left: number; // 0..1
+  right: number; // 0..1
+  jump: boolean;
+  sprint: boolean;
+  handbrake: boolean;
+  horn: boolean;
+  joyX: number; // -1..1
+  joyY: number; // -1..1 (positive forward)
+}
+
+export const GRAPHICS_PROFILES: Record<GraphicsQuality, GraphicsConfig> = {
+  low: {
+    id: 'low',
+    label: 'Düşük',
+    pixelRatioMax: 1.0,
+    shadows: false,
+    shadowMapSize: 512,
+    shadowRange: 60,
+    chunkRadius: 1,
+    fogNear: 260,
+    fogFar: 980,
+    cameraFar: 2800,
+    trafficCount: 14,
+    npcCount: 12,
+    rainCount: 450,
+    treesPerChunkFactor: 0.45,
+  },
+  medium: {
+    id: 'medium',
+    label: 'Orta',
+    pixelRatioMax: 1.5,
+    shadows: true,
+    shadowMapSize: 1024,
+    shadowRange: 95,
+    chunkRadius: 2,
+    fogNear: 380,
+    fogFar: 1450,
+    cameraFar: 3800,
+    trafficCount: 30,
+    npcCount: 28,
+    rainCount: 1100,
+    treesPerChunkFactor: 0.8,
+  },
+  high: {
+    id: 'high',
+    label: 'Yüksek',
+    pixelRatioMax: 2.0,
+    shadows: true,
+    shadowMapSize: 2048,
+    shadowRange: 130,
+    chunkRadius: 3,
+    fogNear: 520,
+    fogFar: 2100,
+    cameraFar: 4800,
+    trafficCount: 52,
+    npcCount: 44,
+    rainCount: 2000,
+    treesPerChunkFactor: 1.15,
+  },
+};
+
+export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
+  coupe: {
+    kind: 'coupe',
+    name: 'Korsan GT',
+    subtitle: 'Spor Coupe · Arkadan İtiş',
+    maxSpeed: 54, // ~194 km/h
+    accel: 22,
+    brake: 32,
+    turnRate: 2.25,
+    length: 4.5,
+    width: 1.98,
+    height: 1.28,
+    defaultColor: 0xb91c1c,
+  },
+  sedan: {
+    kind: 'sedan',
+    name: 'Vektor S8',
+    subtitle: 'Şehir Sedanı · Dengeli',
+    maxSpeed: 40, // ~144 km/h
+    accel: 15,
+    brake: 26,
+    turnRate: 2.0,
+    length: 4.75,
+    width: 1.94,
+    height: 1.46,
+    defaultColor: 0x3f4756,
+  },
+  moto: {
+    kind: 'moto',
+    name: 'Apex R1',
+    subtitle: 'Sokak Motosikleti · Yatma Fiziği',
+    maxSpeed: 62, // ~223 km/h
+    accel: 30,
+    brake: 34,
+    turnRate: 2.9,
+    length: 2.15,
+    width: 0.72,
+    height: 1.18,
+    defaultColor: 0xdc2626,
+  },
+};
+
+export const PAINT_SWATCHES = [
+  { name: 'Kızıl', hex: 0xb91c1c },
+  { name: 'Obsidyen', hex: 0x16181e },
+  { name: 'Çelik Gri', hex: 0x525b68 },
+  { name: 'Buz Beyaz', hex: 0xd8dce3 },
+  { name: 'Gece Lacivert', hex: 0x1d2d4e },
+  { name: 'Bakır', hex: 0x9a4b26 },
+  { name: 'Zeytin', hex: 0x384d3b },
+  { name: 'Gümüş', hex: 0x8f98a6 },
+];

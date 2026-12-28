@@ -1,0 +1,886 @@
+import * as THREE from 'three';
+import { AABB2D, DistrictDef } from '../types';
+import { MaterialLibrary } from '../rendering/materials';
+import { getDistrictAt } from './districts';
+import { RoadNetwork } from './roadNetwork';
+import { groundHeightAt, terrainColorAt } from './terrain';
+import { CHUNK_SIZE, WATER_LEVEL, chunkCenter, mulberry32 } from './worldConfig';
+
+export interface BuiltChunk {
+  key: string;
+  cx: number;
+  cz: number;
+  group: THREE.Group;
+  colliders: AABB2D[];
+  geometries: THREE.BufferGeometry[];
+  dispose: () => void;
+}
+
+const _mat4 = new THREE.Matrix4();
+const _quat = new THREE.Quaternion();
+const _pos = new THREE.Vector3();
+const _scale = new THREE.Vector3();
+const _euler = new THREE.Euler();
+const _color = new THREE.Color();
+
+// Shared low-overhead unit primitives reused by instanced props & buildings
+const sharedUnitBox = new THREE.BoxGeometry(1, 1, 1);
+sharedUnitBox.translate(0, 0.5, 0); // Bottom-center pivot for crisp grounding!
+
+const sharedLampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 7.6, 6);
+sharedLampPoleGeo.translate(0, 3.8, 0);
+const sharedLampArmGeo = new THREE.BoxGeometry(2.1, 0.12, 0.14);
+sharedLampArmGeo.translate(0.95, 7.5, 0);
+const sharedLampBulbGeo = new THREE.BoxGeometry(0.75, 0.16, 0.3);
+sharedLampBulbGeo.translate(1.65, 7.36, 0);
+
+const sharedTrunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 3.8, 6);
+sharedTrunkGeo.translate(0, 1.9, 0);
+const sharedFoliageConeGeo = new THREE.ConeGeometry(2.6, 5.8, 7);
+sharedFoliageConeGeo.translate(0, 5.6, 0);
+const sharedFoliageCrownGeo = new THREE.DodecahedronGeometry(2.4, 0);
+sharedFoliageCrownGeo.translate(0, 5.1, 0);
+
+const sharedParkedBodyGeo = new THREE.BoxGeometry(1.9, 0.65, 4.2);
+sharedParkedBodyGeo.translate(0, 0.6, 0);
+const sharedParkedCabinGeo = new THREE.BoxGeometry(1.62, 0.52, 2.05);
+sharedParkedCabinGeo.translate(0, 1.18, -0.2);
+
+function makeBuildingVariant(
+  parent: THREE.Group,
+  mats: MaterialLibrary,
+  district: DistrictDef,
+  lx: number,
+  wy: number,
+  lz: number,
+  w: number,
+  d: number,
+  h: number,
+  rotY: number,
+  rng: () => number
+): void {
+  const bGroup = new THREE.Group();
+  bGroup.position.set(lx, wy - 0.3, lz); // slight skirt embed for sloped hills
+  bGroup.rotation.y = rotY;
+
+  const zone = district.zoneType;
+
+  if (zone === 'highrise' || (zone === 'core' && h > 52) || (zone === 'commercial' && h > 58)) {
+    const facade = mats.glassTowers[Math.floor(rng() * mats.glassTowers.length)];
+    // 1. Podium lobby base
+    const podH = Math.min(10, h * 0.16);
+    const podium = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    podium.scale.set(w * 1.04, podH, d * 1.04);
+    podium.castShadow = true;
+    podium.receiveShadow = true;
+    bGroup.add(podium);
+
+    // 2. Main curtain-wall shaft
+    const shaftH = h * 0.68;
+    const shaft = new THREE.Mesh(sharedUnitBox, facade);
+    shaft.position.y = podH;
+    shaft.scale.set(w * 0.92, shaftH, d * 0.92);
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    bGroup.add(shaft);
+
+    // 3. Setback upper tier
+    const tierH = h * 0.18;
+    const tier = new THREE.Mesh(sharedUnitBox, facade);
+    tier.position.y = podH + shaftH;
+    tier.scale.set(w * 0.66, tierH, d * 0.66);
+    tier.castShadow = true;
+    bGroup.add(tier);
+
+    // 4. Parapet crown + metal trim
+    const crown = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    crown.position.y = podH + shaftH + tierH;
+    crown.scale.set(w * 0.7, 1.4, d * 0.7);
+    bGroup.add(crown);
+
+    // 5. Mechanical penthouse + optional spire
+    const pent = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+    pent.position.set(w * 0.08, podH + shaftH + tierH + 1.4, -d * 0.06);
+    pent.scale.set(w * 0.3, 4.2, d * 0.3);
+    bGroup.add(pent);
+
+    if (rng() > 0.45) {
+      const spire = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+      spire.position.set(0, podH + shaftH + tierH + 5.6, 0);
+      spire.scale.set(0.55, 14 + rng() * 14, 0.55);
+      bGroup.add(spire);
+    }
+  } else if (zone === 'industrial' || zone === 'logistics' || zone === 'marina') {
+    // 1. Corrugated steel hall
+    const hall = new THREE.Mesh(sharedUnitBox, mats.industrialMat);
+    hall.scale.set(w, h, d);
+    hall.castShadow = true;
+    hall.receiveShadow = true;
+    bGroup.add(hall);
+
+    // 2. Roof deck parapet
+    const roof = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+    roof.position.y = h;
+    roof.scale.set(w + 0.6, 0.9, d + 0.6);
+    bGroup.add(roof);
+
+    // 3. Loading dock awning
+    const awning = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    awning.position.set(0, Math.min(5.2, h * 0.45), d * 0.5 + 1.3);
+    awning.scale.set(w * 0.68, 0.45, 2.6);
+    bGroup.add(awning);
+
+    // 4. Smokestack or storage silo
+    if (zone === 'industrial' && rng() > 0.55) {
+      const stack = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+      stack.position.set(w * 0.32, h, -d * 0.28);
+      stack.scale.set(2.2, 14 + rng() * 10, 2.2);
+      bGroup.add(stack);
+    }
+  } else if (zone === 'villa') {
+    const wall = mats.residentials[Math.floor(rng() * mats.residentials.length)];
+    // 1. Ground wing
+    const base = new THREE.Mesh(sharedUnitBox, wall);
+    base.scale.set(w, h * 0.58, d);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    bGroup.add(base);
+
+    // 2. Cantilevered upper floor
+    const upper = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    upper.position.set(w * 0.14, h * 0.58, 0);
+    upper.scale.set(w * 0.68, h * 0.42, d * 0.72);
+    upper.castShadow = true;
+    bGroup.add(upper);
+
+    // 3. Wide modern overhanging roof slab
+    const slab = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+    slab.position.set(w * 0.14, h, 0);
+    slab.scale.set(w * 0.82, 0.7, d * 0.86);
+    bGroup.add(slab);
+  } else {
+    // Commercial / Residential / Old Town / Nightlife / Mall / Dealership / Tuning / Village
+    const list =
+      zone === 'oldtown' || zone === 'village'
+        ? mats.oldtowns
+        : zone === 'residential'
+          ? mats.residentials
+          : mats.commercials;
+    const mat = list[Math.floor(rng() * list.length)];
+
+    // 1. Ground floor plinth / storefront
+    const baseH = Math.min(4.8, h * 0.26);
+    const plinth = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    plinth.scale.set(w * 1.02, baseH, d * 1.02);
+    plinth.receiveShadow = true;
+    bGroup.add(plinth);
+
+    // 2. Main facade body
+    const body = new THREE.Mesh(sharedUnitBox, mat);
+    body.position.y = baseH;
+    body.scale.set(w, h - baseH, d);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    bGroup.add(body);
+
+    // 3. Parapet cornice
+    const parapet = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+    parapet.position.y = h;
+    parapet.scale.set(w + 0.5, 0.85, d + 0.5);
+    bGroup.add(parapet);
+
+    // 4. Rooftop HVAC / skylight box
+    if (h > 14 && rng() > 0.35) {
+      const hvac = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+      hvac.position.set((rng() - 0.5) * w * 0.3, h + 0.85, (rng() - 0.5) * d * 0.3);
+      hvac.scale.set(w * 0.28, 2.1, d * 0.28);
+      bGroup.add(hvac);
+    }
+
+    // Accent fascia for dealership, tuning, and nightlife
+    if (zone === 'dealership' || zone === 'tuning' || zone === 'nightlife') {
+      const band = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
+      band.position.set(0, baseH - 0.3, d * 0.52);
+      band.scale.set(w * 0.85, 0.6, 0.35);
+      bGroup.add(band);
+    }
+  }
+
+  parent.add(bGroup);
+}
+
+function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX: number, centerZ: number): void {
+  const towerX = -2650 - centerX;
+  const towerZ = 2010 - centerZ;
+  if (Math.abs(towerX) < CHUNK_SIZE * 0.65 && Math.abs(towerZ) < CHUNK_SIZE * 0.65) {
+    const wy = groundHeightAt(-2650, 2010);
+    const tower = new THREE.Group();
+    tower.position.set(towerX, wy, towerZ);
+
+    const base = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    base.scale.set(16, 8, 16);
+    tower.add(base);
+
+    const shaft = new THREE.Mesh(sharedUnitBox, mats.commercials[0]);
+    shaft.position.y = 8;
+    shaft.scale.set(7.5, 36, 7.5);
+    tower.add(shaft);
+
+    const cab = new THREE.Mesh(sharedUnitBox, mats.glassTowers[0]);
+    cab.position.y = 44;
+    cab.scale.set(14, 6.5, 14);
+    tower.add(cab);
+
+    const roof = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    roof.position.y = 50.5;
+    roof.scale.set(15.5, 1.2, 15.5);
+    tower.add(roof);
+
+    const beacon = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
+    beacon.position.y = 51.7;
+    beacon.scale.set(0.8, 8, 0.8);
+    tower.add(beacon);
+
+    group.add(tower);
+  }
+}
+
+function addSpecialDistrictLandmarks(
+  group: THREE.Group,
+  mats: MaterialLibrary,
+  centerX: number,
+  centerZ: number
+): void {
+  // 1. Marina Piers, Boats & Yellow Gantry Cranes at (1750, 2850..3080)
+  const marinaLx = 1750 - centerX;
+  const marinaLz = 2940 - centerZ;
+  if (Math.abs(marinaLx) < CHUNK_SIZE * 0.7 && Math.abs(marinaLz) < CHUNK_SIZE * 0.7) {
+    const deckY = 0.6;
+    for (let i = -1; i <= 1; i++) {
+      const px = marinaLx + i * 76;
+      const pier = new THREE.Mesh(sharedUnitBox, mats.woodDeckMat);
+      pier.position.set(px, deckY - 1.2, marinaLz + 42);
+      pier.scale.set(10, 1.5, 130);
+      group.add(pier);
+
+      // Moored yachts/boats beside each pier
+      const boatHull = new THREE.Mesh(sharedUnitBox, mats.kerbWhiteMat);
+      boatHull.position.set(px + 14, WATER_LEVEL + 0.35, marinaLz + 30 + i * 18);
+      boatHull.scale.set(5.2, 2.2, 16);
+      const boatCab = new THREE.Mesh(sharedUnitBox, mats.glassTowers[0]);
+      boatCab.position.set(px + 14, WATER_LEVEL + 2.4, marinaLz + 28 + i * 18);
+      boatCab.scale.set(3.8, 1.7, 7);
+      group.add(boatHull, boatCab);
+    }
+
+    // Two Port Gantry Cranes
+    for (const cxOff of [-130, 145]) {
+      const craneX = marinaLx + cxOff;
+      const craneZ = marinaLz - 40;
+      const legL = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
+      legL.position.set(craneX - 8, deckY, craneZ);
+      legL.scale.set(2.2, 34, 2.2);
+      const legR = legL.clone();
+      legR.position.x = craneX + 8;
+      const boom = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
+      boom.position.set(craneX, deckY + 26, craneZ + 12);
+      boom.scale.set(20, 2.4, 48);
+      group.add(legL, legR, boom);
+    }
+  }
+
+  // 2. Raceway Start/Finish Gantry Arch & Grandstand at (3450, -970)
+  const archWorldX = 3450;
+  const archWorldZ = -970;
+  const ax = archWorldX - centerX;
+  const az = archWorldZ - centerZ;
+  if (Math.abs(ax) < CHUNK_SIZE * 0.65 && Math.abs(az) < CHUNK_SIZE * 0.65) {
+    const wy = groundHeightAt(archWorldX, archWorldZ);
+    const arch = new THREE.Group();
+    arch.position.set(ax, wy, az);
+
+    const pL = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    pL.position.set(-14, 0, 0);
+    pL.scale.set(2.4, 11.5, 2.4);
+    const pR = pL.clone();
+    pR.position.x = 14;
+    const beam = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
+    beam.position.set(0, 10, 0);
+    beam.scale.set(32, 2.6, 2.8);
+    const banner = new THREE.Mesh(sharedUnitBox, mats.billboardAdMats[0]);
+    banner.position.set(0, 10.1, 1.5);
+    banner.scale.set(22, 2.1, 0.25);
+    arch.add(pL, pR, beam, banner);
+
+    // Grandstand seating block beside pit lane
+    const stand = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    stand.position.set(0, 0, -28);
+    stand.scale.set(78, 8.5, 16);
+    const standRoof = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    standRoof.position.set(0, 13.5, -26);
+    standRoof.scale.set(82, 0.9, 20);
+    arch.add(stand, standRoof);
+    group.add(arch);
+  }
+
+  // 3. Central Grand Park Pond & Fountain at (0, -1350)
+  const pondLx = 0 - centerX;
+  const pondLz = -1350 - centerZ;
+  if (Math.abs(pondLx) < CHUNK_SIZE * 0.65 && Math.abs(pondLz) < CHUNK_SIZE * 0.65) {
+    const wy = groundHeightAt(0, -1350);
+    const basin = new THREE.Mesh(
+      new THREE.CylinderGeometry(42, 44, 0.7, 28),
+      mats.concreteDarkMat
+    );
+    basin.position.set(pondLx, wy + 0.15, pondLz);
+    const water = new THREE.Mesh(
+      new THREE.CylinderGeometry(39.5, 39.5, 0.5, 28),
+      mats.waterMat
+    );
+    water.position.set(pondLx, wy + 0.34, pondLz);
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.5, 5.2, 3.2, 16),
+      mats.metalTrimMat
+    );
+    plinth.position.set(pondLx, wy + 1.8, pondLz);
+    const crown = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.5, 2.8, 0.9, 16),
+      mats.kerbWhiteMat
+    );
+    crown.position.set(pondLx, wy + 3.6, pondLz);
+    group.add(basin, water, plinth, crown);
+  }
+}
+
+function addTrafficLightGantry(
+  group: THREE.Group,
+  mats: MaterialLibrary,
+  lx: number,
+  wy: number,
+  lz: number,
+  rotY: number
+): void {
+  const g = new THREE.Group();
+  g.position.set(lx, wy, lz);
+  g.rotation.y = rotY;
+
+  const pole = new THREE.Mesh(sharedUnitBox, mats.lampPoleMat);
+  pole.scale.set(0.26, 6.2, 0.26);
+  const arm = new THREE.Mesh(sharedUnitBox, mats.lampPoleMat);
+  arm.position.set(2.8, 5.8, 0);
+  arm.scale.set(5.8, 0.22, 0.22);
+  const box = new THREE.Mesh(sharedUnitBox, mats.trafficHousingMat);
+  box.position.set(4.8, 5.15, 0);
+  box.scale.set(0.55, 1.35, 0.42);
+  const red = new THREE.Mesh(sharedUnitBox, mats.trafficRedMat);
+  red.position.set(4.8, 6.08, 0.22);
+  red.scale.set(0.28, 0.28, 0.08);
+  const yel = new THREE.Mesh(sharedUnitBox, mats.trafficYellowMat);
+  yel.position.set(4.8, 5.68, 0.22);
+  yel.scale.set(0.28, 0.28, 0.08);
+  const grn = new THREE.Mesh(sharedUnitBox, mats.trafficGreenMat);
+  grn.position.set(4.8, 5.28, 0.22);
+  grn.scale.set(0.28, 0.28, 0.08);
+  g.add(pole, arm, box, red, yel, grn);
+  group.add(g);
+}
+
+function addBillboard(
+  group: THREE.Group,
+  mats: MaterialLibrary,
+  lx: number,
+  wy: number,
+  lz: number,
+  rotY: number,
+  variant: number
+): void {
+  const g = new THREE.Group();
+  g.position.set(lx, wy, lz);
+  g.rotation.y = rotY;
+
+  const pylon = new THREE.Mesh(sharedUnitBox, mats.lampPoleMat);
+  pylon.scale.set(0.75, 10.5, 0.75);
+  const frame = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+  frame.position.set(0, 10.2, 0);
+  frame.scale.set(14.6, 5.6, 0.65);
+  const adMat = mats.billboardAdMats[variant % mats.billboardAdMats.length];
+  const faceF = new THREE.Mesh(sharedUnitBox, adMat);
+  faceF.position.set(0, 10.5, 0.36);
+  faceF.scale.set(13.8, 5.0, 0.08);
+  const faceB = faceF.clone();
+  faceB.position.z = -0.36;
+  g.add(pylon, frame, faceF, faceB);
+  group.add(g);
+}
+
+export function buildChunk(
+  cx: number,
+  cz: number,
+  roads: RoadNetwork,
+  mats: MaterialLibrary,
+  treeFactor: number
+): BuiltChunk {
+  const key = `${cx}_${cz}`;
+  const center = chunkCenter(cx, cz);
+  const group = new THREE.Group();
+  group.position.set(center.x, 0, center.z);
+  const colliders: AABB2D[] = [];
+  const geometries: THREE.BufferGeometry[] = [];
+  const rng = mulberry32(cx * 73856093 ^ cz * 19349663 ^ 918273);
+
+  const district = getDistrictAt(center.x, center.z);
+
+  // 1. Continuous Terrain Patch (12 × 12 subdivisions for seamless chunk borders)
+  const segs = 12;
+  const terrainGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
+  terrainGeo.rotateX(-Math.PI / 2);
+  const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const colArr = new Float32Array(posAttr.count * 3);
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const lx = posAttr.getX(i);
+    const lz = posAttr.getZ(i);
+    const wx = center.x + lx;
+    const wz = center.z + lz;
+    const wy = groundHeightAt(wx, wz);
+    posAttr.setY(i, wy);
+    const rgb = terrainColorAt(wx, wz, wy);
+    colArr[i * 3] = rgb[0];
+    colArr[i * 3 + 1] = rgb[1];
+    colArr[i * 3 + 2] = rgb[2];
+  }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  terrainGeo.computeVertexNormals();
+  geometries.push(terrainGeo);
+
+  const terrainMesh = new THREE.Mesh(terrainGeo, mats.terrainMat);
+  terrainMesh.receiveShadow = true;
+  group.add(terrainMesh);
+
+  // 2. Road Segments in Chunk (with sidewalks, terrain-conforming height, & lane markings)
+  const chunkRoads = roads.getSegmentsInChunk(cx, cz);
+  const lampTransforms: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+  const treeTransforms: Array<{ x: number; y: number; z: number; scale: number; isPine: boolean; tint: number }> = [];
+  const parkedTransforms: Array<{ x: number; y: number; z: number; rotY: number; color: number }> = [];
+
+  for (const s of chunkRoads) {
+    // Sample along segment so mountain/hill roads conform smoothly to groundHeightAt
+    const subSteps = Math.max(1, Math.ceil(s.length / 75));
+    const dx = s.bx - s.ax;
+    const dz = s.bz - s.az;
+    const angle = Math.atan2(dx, dz);
+
+    for (let k = 0; k < subSteps; k++) {
+      const t0 = k / subSteps;
+      const t1 = (k + 1) / subSteps;
+      const mx = s.ax + dx * (t0 + t1) * 0.5;
+      const mz = s.az + dz * (t0 + t1) * 0.5;
+
+      // Only spawn sub-strip inside or overlapping this chunk to prevent duplicate overlap
+      if (
+        mx < center.x - CHUNK_SIZE * 0.58 ||
+        mx > center.x + CHUNK_SIZE * 0.58 ||
+        mz < center.z - CHUNK_SIZE * 0.58 ||
+        mz > center.z + CHUNK_SIZE * 0.58
+      ) {
+        continue;
+      }
+
+      const x0 = s.ax + dx * t0;
+      const z0 = s.az + dz * t0;
+      const x1 = s.ax + dx * t1;
+      const z1 = s.az + dz * t1;
+      const y0 = Math.max(WATER_LEVEL + 0.65, groundHeightAt(x0, z0)) + 0.14;
+      const y1 = Math.max(WATER_LEVEL + 0.65, groundHeightAt(x1, z1)) + 0.14;
+      const my = (y0 + y1) * 0.5;
+      const segLen = Math.hypot(x1 - x0, z1 - z0) + 1.8; // slight overlap eliminates intersection seams
+      const pitch = -Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
+
+      const roadGeo = new THREE.BoxGeometry(s.width, 0.22, segLen);
+      const uv = roadGeo.attributes.uv as THREE.BufferAttribute;
+      const repeatZ = Math.max(1, segLen / 18);
+      for (let u = 0; u < uv.count; u++) {
+        uv.setY(u, uv.getY(u) * repeatZ);
+      }
+      geometries.push(roadGeo);
+
+      const roadMat =
+        s.kind === 'runway'
+          ? mats.runwayMat
+          : s.kind === 'highway'
+            ? mats.asphaltHighway
+            : s.kind === 'arterial' || s.kind === 'coastal'
+              ? mats.asphaltArterial
+              : s.kind === 'race'
+                ? mats.asphaltRace
+                : mats.asphaltStreet;
+
+      const mesh = new THREE.Mesh(roadGeo, roadMat);
+      mesh.position.set(mx - center.x, my, mz - center.z);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = angle;
+      mesh.rotation.x = pitch;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+
+      // Sidewalk shoulders on urban arterials & streets
+      if (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal') {
+        const swWidth = s.width + 6.4;
+        const swGeo = new THREE.BoxGeometry(swWidth, 0.18, segLen - 0.8);
+        geometries.push(swGeo);
+        const swMesh = new THREE.Mesh(swGeo, mats.sidewalkMat);
+        swMesh.position.set(mx - center.x, my - 0.06, mz - center.z);
+        swMesh.rotation.order = 'YXZ';
+        swMesh.rotation.y = angle;
+        swMesh.rotation.x = pitch;
+        swMesh.receiveShadow = true;
+        group.add(swMesh);
+
+        // Collect streetlamp placements along sidewalks
+        const perpX = Math.cos(angle);
+        const perpZ = -Math.sin(angle);
+        const lampOff = s.width * 0.5 + 1.65;
+        if (k % 2 === 0 && rng() > 0.15) {
+          lampTransforms.push({
+            x: mx + perpX * lampOff - center.x,
+            y: my + 0.05,
+            z: mz + perpZ * lampOff - center.z,
+            rotY: angle + Math.PI,
+          });
+          lampTransforms.push({
+            x: mx - perpX * lampOff - center.x,
+            y: my + 0.05,
+            z: mz - perpZ * lampOff - center.z,
+            rotY: angle,
+          });
+        }
+
+        // Parked cars on curbs in urban/residential areas
+        if (
+          (s.kind === 'street' || s.kind === 'arterial') &&
+          district.buildingDensity > 0.45 &&
+          rng() > 0.52
+        ) {
+          const side = rng() > 0.5 ? 1 : -1;
+          const carOff = s.width * 0.5 - 1.5;
+          const carColors = [0x2a2f38, 0x7a2121, 0x3b4858, 0x8f969e, 0x5c5347, 0x1d2633];
+          parkedTransforms.push({
+            x: mx + perpX * carOff * side - center.x,
+            y: my + 0.08,
+            z: mz + perpZ * carOff * side - center.z,
+            rotY: angle,
+            color: carColors[Math.floor(rng() * carColors.length)],
+          });
+        }
+
+        // Zebra crosswalk & cycling overhead traffic light near arterial intersections
+        if (s.kind === 'arterial' && k === 0 && segLen > 24) {
+          const cwOff = Math.min(11, segLen * 0.36);
+          const fx = Math.sin(angle);
+          const fz = Math.cos(angle);
+          const cwx = x0 + fx * cwOff - center.x;
+          const cwz = z0 + fz * cwOff - center.z;
+          const cwGeo = new THREE.PlaneGeometry(s.width - 1.2, 4.4);
+          cwGeo.rotateX(-Math.PI / 2);
+          geometries.push(cwGeo);
+          const cw = new THREE.Mesh(cwGeo, mats.crosswalkMat);
+          cw.position.set(cwx, my + 0.14, cwz);
+          cw.rotation.y = angle;
+          group.add(cw);
+
+          if (rng() > 0.35) {
+            addTrafficLightGantry(
+              group,
+              mats,
+              cwx + perpX * (s.width * 0.5 + 1.2),
+              my,
+              cwz + perpZ * (s.width * 0.5 + 1.2),
+              angle + Math.PI
+            );
+          }
+        }
+      }
+
+      // Highway steel guardrails & occasional iconic UNDERCITY billboards
+      if (s.kind === 'highway') {
+        const perpX = Math.cos(angle);
+        const perpZ = -Math.sin(angle);
+        const railOff = s.width * 0.5 + 0.35;
+        const railGeo = new THREE.BoxGeometry(0.28, 0.9, segLen - 1.0);
+        geometries.push(railGeo);
+        for (const side of [-1, 1]) {
+          const rail = new THREE.Mesh(railGeo, mats.guardrailMat);
+          rail.position.set(mx + perpX * railOff * side - center.x, my + 0.48, mz + perpZ * railOff * side - center.z);
+          rail.rotation.order = 'YXZ';
+          rail.rotation.y = angle;
+          rail.rotation.x = pitch;
+          group.add(rail);
+        }
+        if (k === 0 && rng() > 0.52) {
+          const side = rng() > 0.5 ? 1 : -1;
+          addBillboard(
+            group,
+            mats,
+            mx + perpX * (s.width * 0.5 + 10) * side - center.x,
+            my,
+            mz + perpZ * (s.width * 0.5 + 10) * side - center.z,
+            angle + (side > 0 ? -Math.PI / 2 : Math.PI / 2),
+            Math.floor(rng() * 4)
+          );
+        }
+      } else if (s.kind === 'race') {
+        // Red & white apex kerbs along the raceway circuit edges
+        const perpX = Math.cos(angle);
+        const perpZ = -Math.sin(angle);
+        const kerbOff = s.width * 0.5 + 0.45;
+        const kerbGeo = new THREE.BoxGeometry(1.1, 0.24, segLen);
+        geometries.push(kerbGeo);
+        for (const side of [-1, 1]) {
+          const kerb = new THREE.Mesh(kerbGeo, k % 2 === 0 ? mats.kerbRedMat : mats.kerbWhiteMat);
+          kerb.position.set(mx + perpX * kerbOff * side - center.x, my + 0.04, mz + perpZ * kerbOff * side - center.z);
+          kerb.rotation.order = 'YXZ';
+          kerb.rotation.y = angle;
+          kerb.rotation.x = pitch;
+          group.add(kerb);
+        }
+      } else if (s.kind === 'arterial' && district.zoneType === 'core' && k === 1 && rng() > 0.65) {
+        const perpX = Math.cos(angle);
+        const perpZ = -Math.sin(angle);
+        addBillboard(
+          group,
+          mats,
+          mx + perpX * (s.width * 0.5 + 7.5) - center.x,
+          my,
+          mz + perpZ * (s.width * 0.5 + 7.5) - center.z,
+          angle + Math.PI * 0.5,
+          Math.floor(rng() * 4)
+        );
+      }
+    }
+  }
+
+  // 3. Special Landmarks (Airport control tower, Marina piers/cranes, Raceway arch, Park pond)
+  addAirportLandmarks(group, mats, center.x, center.z);
+  addSpecialDistrictLandmarks(group, mats, center.x, center.z);
+
+  // 4. Deterministic Buildings — strictly clear of roads & water
+  const isUrban = district.buildingDensity > 0.15;
+  const lotStep =
+    district.zoneType === 'highrise' || district.zoneType === 'core'
+      ? 58
+      : district.zoneType === 'industrial' || district.zoneType === 'logistics' || district.zoneType === 'mall'
+        ? 72
+        : district.zoneType === 'villa'
+          ? 64
+          : 50;
+
+  const half = CHUNK_SIZE * 0.5 - 26;
+  for (let gx = -half; gx <= half; gx += lotStep) {
+    for (let gz = -half; gz <= half; gz += lotStep) {
+      if (!isUrban && rng() > 0.08) continue;
+      if (rng() > district.buildingDensity) continue;
+
+      const lx = gx + (rng() - 0.5) * 10;
+      const lz = gz + (rng() - 0.5) * 10;
+      const wx = center.x + lx;
+      const wz = center.z + lz;
+
+      // Skip ocean, steep peaks, and Grand Park pond
+      const wy = groundHeightAt(wx, wz);
+      if (wy < WATER_LEVEL + 1.0 || wy > 52) continue;
+      if (Math.hypot(wx, wz + 1350) < 280) continue; // Park green space
+      if (Math.hypot(wx - 3450, wz + 1250) < 520) continue; // Raceway track area
+      if (Math.abs(wx + 2850) < 760 && Math.abs(wz - 2240) < 120) continue; // Runway clearzone
+      // Keep spawn plaza right at (0, 0) open
+      if (Math.hypot(wx, wz) < 38) continue;
+
+      // Determine building footprint
+      const bw =
+        district.zoneType === 'industrial' || district.zoneType === 'logistics'
+          ? 30 + rng() * 18
+          : district.zoneType === 'mall'
+            ? 34 + rng() * 16
+            : district.zoneType === 'villa'
+              ? 14 + rng() * 8
+              : 18 + rng() * 16;
+      const bd =
+        district.zoneType === 'industrial' || district.zoneType === 'logistics'
+          ? 24 + rng() * 14
+          : district.zoneType === 'villa'
+            ? 12 + rng() * 7
+            : 18 + rng() * 16;
+
+      // Check road clearance carefully so NO building ever sits on a road
+      const halfDiag = Math.hypot(bw, bd) * 0.52 + 4.5;
+      const { dist: roadDist } = roads.distanceToNearestRoad(wx, wz);
+      if (roadDist < halfDiag) continue;
+
+      const bh = district.minHeight + rng() * (district.maxHeight - district.minHeight);
+      const rotY = Math.floor(rng() * 4) * (Math.PI / 2);
+
+      makeBuildingVariant(group, mats, district, lx, wy, lz, bw, bd, bh, rotY, rng);
+
+      // Register world-space AABB collider
+      const hw = rotY === Math.PI / 2 || rotY === (Math.PI * 3) / 2 ? bd * 0.5 : bw * 0.5;
+      const hd = rotY === Math.PI / 2 || rotY === (Math.PI * 3) / 2 ? bw * 0.5 : bd * 0.5;
+      colliders.push({
+        minX: wx - hw,
+        maxX: wx + hw,
+        minZ: wz - hd,
+        maxZ: wz + hd,
+        maxY: wy + bh,
+      });
+    }
+  }
+
+  // 5. Trees (InstancedMesh for high density & low draw calls)
+  const treeTargetCount = Math.floor((14 + district.treeDensity * 52) * treeFactor);
+  for (let i = 0; i < treeTargetCount; i++) {
+    const lx = (rng() - 0.5) * (CHUNK_SIZE - 16);
+    const lz = (rng() - 0.5) * (CHUNK_SIZE - 16);
+    const wx = center.x + lx;
+    const wz = center.z + lz;
+    const wy = groundHeightAt(wx, wz);
+    if (wy < WATER_LEVEL + 0.9 || wy > 74) continue;
+    if (Math.abs(wx + 2850) < 820 && Math.abs(wz - 2240) < 160) continue; // runway
+    if (roads.isPointOnRoad(wx, wz, 5.5)) continue;
+
+    // Skip inside any building collider
+    let hitBld = false;
+    for (let c = 0; c < colliders.length; c++) {
+      const box = colliders[c];
+      if (wx >= box.minX - 2 && wx <= box.maxX + 2 && wz >= box.minZ - 2 && wz <= box.maxZ + 2) {
+        hitBld = true;
+        break;
+      }
+    }
+    if (hitBld) continue;
+
+    treeTransforms.push({
+      x: lx,
+      y: wy - 0.2,
+      z: lz,
+      scale: 0.78 + rng() * 0.72,
+      isPine: wy > 18 || district.zoneType === 'mountain' || district.zoneType === 'forest',
+      tint: rng(),
+    });
+  }
+
+  // Build InstancedMesh for streetlamps (3 parts: pole + arm + glowing luminaire)
+  if (lampTransforms.length > 0) {
+    const poles = new THREE.InstancedMesh(sharedLampPoleGeo, mats.lampPoleMat, lampTransforms.length);
+    const arms = new THREE.InstancedMesh(sharedLampArmGeo, mats.lampPoleMat, lampTransforms.length);
+    const bulbs = new THREE.InstancedMesh(sharedLampBulbGeo, mats.lampBulbMat, lampTransforms.length);
+    for (let i = 0; i < lampTransforms.length; i++) {
+      const t = lampTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      poles.setMatrixAt(i, _mat4);
+      arms.setMatrixAt(i, _mat4);
+      bulbs.setMatrixAt(i, _mat4);
+    }
+    poles.instanceMatrix.needsUpdate = true;
+    arms.instanceMatrix.needsUpdate = true;
+    bulbs.instanceMatrix.needsUpdate = true;
+    poles.computeBoundingSphere();
+    arms.computeBoundingSphere();
+    bulbs.computeBoundingSphere();
+    group.add(poles, arms, bulbs);
+  }
+
+  // Build InstancedMesh for trees (trunk + pine/broadleaf foliage)
+  if (treeTransforms.length > 0) {
+    const trunks = new THREE.InstancedMesh(sharedTrunkGeo, mats.trunkMat, treeTransforms.length);
+    const pines = treeTransforms.filter((t) => t.isPine);
+    const broads = treeTransforms.filter((t) => !t.isPine);
+
+    for (let i = 0; i < treeTransforms.length; i++) {
+      const t = treeTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _quat.identity();
+      _scale.set(t.scale, t.scale, t.scale);
+      _mat4.compose(_pos, _quat, _scale);
+      trunks.setMatrixAt(i, _mat4);
+    }
+    trunks.instanceMatrix.needsUpdate = true;
+    trunks.computeBoundingSphere();
+    group.add(trunks);
+
+    if (pines.length > 0) {
+      const mesh = new THREE.InstancedMesh(sharedFoliageConeGeo, mats.foliageMat, pines.length);
+      for (let i = 0; i < pines.length; i++) {
+        const t = pines[i];
+        _pos.set(t.x, t.y, t.z);
+        _euler.set(0, t.tint * Math.PI * 2, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(t.scale, t.scale * 1.15, t.scale);
+        _mat4.compose(_pos, _quat, _scale);
+        mesh.setMatrixAt(i, _mat4);
+        _color.setRGB(0.14 + t.tint * 0.06, 0.27 + t.tint * 0.08, 0.17 + t.tint * 0.05);
+        mesh.setColorAt(i, _color);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    }
+
+    if (broads.length > 0) {
+      const mesh = new THREE.InstancedMesh(sharedFoliageCrownGeo, mats.foliageMat, broads.length);
+      for (let i = 0; i < broads.length; i++) {
+        const t = broads[i];
+        _pos.set(t.x, t.y, t.z);
+        _euler.set(0, t.tint * Math.PI * 2, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(t.scale * 1.05, t.scale * 0.9, t.scale * 1.05);
+        _mat4.compose(_pos, _quat, _scale);
+        mesh.setMatrixAt(i, _mat4);
+        _color.setRGB(0.19 + t.tint * 0.08, 0.34 + t.tint * 0.1, 0.16 + t.tint * 0.06);
+        mesh.setColorAt(i, _color);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    }
+  }
+
+  // Build InstancedMesh for parked cars
+  if (parkedTransforms.length > 0) {
+    const bodies = new THREE.InstancedMesh(sharedParkedBodyGeo, mats.parkedCarMat, parkedTransforms.length);
+    const cabins = new THREE.InstancedMesh(sharedParkedCabinGeo, mats.concreteDarkMat, parkedTransforms.length);
+    for (let i = 0; i < parkedTransforms.length; i++) {
+      const t = parkedTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      bodies.setMatrixAt(i, _mat4);
+      cabins.setMatrixAt(i, _mat4);
+      _color.setHex(t.color);
+      bodies.setColorAt(i, _color);
+    }
+    bodies.instanceMatrix.needsUpdate = true;
+    cabins.instanceMatrix.needsUpdate = true;
+    if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+    bodies.computeBoundingSphere();
+    cabins.computeBoundingSphere();
+    group.add(bodies, cabins);
+  }
+
+  return {
+    key,
+    cx,
+    cz,
+    group,
+    colliders,
+    geometries,
+    dispose: () => {
+      for (const g of geometries) g.dispose();
+    },
+  };
+}
