@@ -13,6 +13,7 @@ import {
   worldToChunk,
 } from './worldConfig';
 import { BuiltChunk, buildChunk } from './chunkBuilder';
+import { CityMapAtlas } from './mapRenderer';
 
 /**
  * Manages the seamless 12 × 12 km (576 chunk) streaming world:
@@ -30,6 +31,7 @@ export class WorldManager {
   private readonly poiMarkers = new THREE.Group();
   private gpsMesh: THREE.Mesh | null = null;
   private skylineMesh: THREE.InstancedMesh | null = null;
+  private mapAtlas: CityMapAtlas | null = null;
   private lastCenterKey = '';
 
   constructor(private readonly scene: THREE.Scene, private readonly mats: MaterialLibrary) {
@@ -39,6 +41,13 @@ export class WorldManager {
     this.buildOcean();
     this.buildDistantSkylineLOD();
     this.buildPoiMarkers();
+  }
+
+  public getMapAtlas(): CityMapAtlas {
+    if (!this.mapAtlas) {
+      this.mapAtlas = new CityMapAtlas(this.roads);
+    }
+    return this.mapAtlas;
   }
 
   private buildMacroHorizon(): void {
@@ -86,18 +95,18 @@ export class WorldManager {
     });
 
     const towers: Array<{ x: number; y: number; z: number; w: number; h: number; d: number }> = [];
-    for (let i = 0; i < 420; i++) {
-      const r = 400 + rng() * 2400;
+    for (let i = 0; i < 680; i++) {
+      const r = 350 + rng() * 3200;
       const a = rng() * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       const d = getDistrictAt(x, z);
-      if (d.buildingDensity < 0.35) continue;
+      if (d.buildingDensity < 0.32) continue;
       const y = groundHeightAt(x, z);
       if (y < WATER_LEVEL + 1.0) continue;
-      const h = d.minHeight + rng() * (d.maxHeight - d.minHeight) * 0.85;
-      const w = 18 + rng() * 26;
-      const dep = 18 + rng() * 26;
+      const h = d.minHeight + rng() * (d.maxHeight - d.minHeight) * 0.9;
+      const w = 18 + rng() * 28;
+      const dep = 18 + rng() * 28;
       towers.push({ x, y, z, w, h, d: dep });
     }
 

@@ -181,7 +181,10 @@ export interface HudSnapshot {
     poiKind?: InteractablePOI['kind'];
   } | null;
   gpsTargetName: string | null;
+  gpsTargetPos: WorldPoint | null;
   gpsDistanceM: number | null;
+  gpsEtaSec: number | null;
+  totalRoadKm: number;
   isNight: boolean;
   nearbyVehicles: Array<{ x: number; z: number; kind: VehicleKind }>;
   gpsRoute: WorldPoint[];

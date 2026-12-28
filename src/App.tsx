@@ -7,6 +7,8 @@ import { FullMapModal } from './components/FullMapModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { GarageModal } from './components/GarageModal';
 import { TouchControls } from './components/TouchControls';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { CityMapAtlas } from './game/world/mapRenderer';
 
 const INITIAL_HUD: HudSnapshot = {
   started: false,
@@ -36,7 +38,10 @@ const INITIAL_HUD: HudSnapshot = {
   triangles: 0,
   prompt: null,
   gpsTargetName: null,
+  gpsTargetPos: null,
   gpsDistanceM: null,
+  gpsEtaSec: null,
+  totalRoadKm: 0,
   isNight: false,
   nearbyVehicles: [],
   gpsRoute: [],
@@ -55,6 +60,7 @@ const INITIAL_HUD: HudSnapshot = {
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<UndercityEngine | null>(null);
+  const [mapAtlas, setMapAtlas] = useState<CityMapAtlas | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [mapOpen, setMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -76,6 +82,7 @@ export default function App() {
       }
     );
     engineRef.current = engine;
+    setMapAtlas(engine.world.getMapAtlas());
 
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'KeyM') {
@@ -161,6 +168,7 @@ export default function App() {
               >
                 Haritayı İncele
               </button>
+              <PWAInstallButton variant="launch" />
             </div>
           </div>
 
@@ -179,9 +187,10 @@ export default function App() {
             <Minimap
               hud={hud}
               roads={engineRef.current?.world.roads ?? null}
+              atlas={mapAtlas}
               onClick={() => setMapOpen(true)}
             />
-            <div className="hud-panel px-3 py-1.5 rounded max-w-[200px]">
+            <div className="hud-panel px-3 py-1.5 rounded max-w-[216px]">
               <div className="font-display text-xs font-semibold text-white truncate">
                 {hud.districtName}
               </div>
@@ -197,12 +206,17 @@ export default function App() {
             {hud.gpsTargetName && hud.gpsDistanceM !== null && (
               <div className="hud-panel px-3 py-1.5 rounded flex items-center gap-2 text-[11px]">
                 <Navigation className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                <span className="text-zinc-200 truncate max-w-[140px]">{hud.gpsTargetName}</span>
+                <span className="text-zinc-200 truncate max-w-[125px]">{hud.gpsTargetName}</span>
                 <span className="font-mono-num text-red-400 shrink-0">
                   {hud.gpsDistanceM > 999
                     ? `${(hud.gpsDistanceM / 1000).toFixed(1)} km`
                     : `${hud.gpsDistanceM} m`}
                 </span>
+                {hud.gpsEtaSec !== null && (
+                  <span className="font-mono-num text-zinc-400 shrink-0">
+                    ~{hud.gpsEtaSec >= 60 ? `${Math.ceil(hud.gpsEtaSec / 60)} dk` : `${hud.gpsEtaSec} sn`}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -319,6 +333,7 @@ export default function App() {
         <FullMapModal
           hud={hud}
           roads={engineRef.current?.world.roads ?? null}
+          atlas={mapAtlas}
           onClose={() => setMapOpen(false)}
           onSetGps={(x, z, label) => engineRef.current?.setGpsDestination(x, z, label)}
           onClearGps={() => engineRef.current?.clearGps()}
@@ -352,6 +367,8 @@ export default function App() {
           onApply={(kind, hex) => engineRef.current?.spawnOrCustomizeVehicle(kind, hex)}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

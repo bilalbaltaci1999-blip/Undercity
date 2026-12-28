@@ -1,14 +1,32 @@
 import { useEffect, useRef } from 'react';
 import { HudSnapshot } from '../game/types';
+import { INTERACTABLE_POIS } from '../game/world/districts';
+import {
+  CityMapAtlas,
+  MAP_BUILDINGS_SIZE,
+  MAP_TERRAIN_SIZE,
+  drawRoadSegmentCased,
+} from '../game/world/mapRenderer';
 import { RoadNetwork } from '../game/world/roadNetwork';
+import { WORLD_HALF, WORLD_SIZE } from '../game/world/worldConfig';
 
 interface MinimapProps {
   hud: HudSnapshot;
   roads: RoadNetwork | null;
+  atlas: CityMapAtlas | null;
   onClick: () => void;
 }
 
-export function Minimap({ hud, roads, onClick }: MinimapProps) {
+const POI_COLOR: Record<string, string> = {
+  dealership: '#ef4444',
+  tuning: '#f59e0b',
+  garage: '#e5e7eb',
+  raceway: '#dc2626',
+  airport: '#93c5fd',
+  marina: '#38bdf8',
+};
+
+export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -17,62 +35,87 @@ export function Minimap({ hud, roads, onClick }: MinimapProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const size = 148;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssSize = 152;
+    if (canvas.width !== Math.round(cssSize * dpr) || canvas.height !== Math.round(cssSize * dpr)) {
+      canvas.width = Math.round(cssSize * dpr);
+      canvas.height = Math.round(cssSize * dpr);
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const size = cssSize;
     const half = size * 0.5;
-    const viewRange = hud.inVehicle ? 520 : 340;
+    const viewRange = hud.inVehicle ? Math.min(720, 460 + hud.speedKmh * 1.45) : 320;
     const scale = half / viewRange;
 
     ctx.clearRect(0, 0, size, size);
 
-    // Clip circle
     ctx.save();
     ctx.beginPath();
-    ctx.arc(half, half, half - 2, 0, Math.PI * 2);
+    ctx.arc(half, half, half - 2.5, 0, Math.PI * 2);
     ctx.clip();
 
-    // Dark map base
+    // Base fill
     ctx.fillStyle = '#0c0f14';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle sea hint south of z = 3020
-    const seaY = half + (3020 - hud.z) * scale;
-    if (seaY < size) {
-      ctx.fillStyle = '#112536';
-      ctx.fillRect(0, seaY, size, size - seaY);
+    // 1. Real pre-rendered Terrain & Building Footprint slices from CityMapAtlas
+    if (atlas) {
+      const worldLeft = hud.x - viewRange;
+      const worldTop = hud.z - viewRange;
+      const worldSpan = viewRange * 2;
+
+      const tRatio = MAP_TERRAIN_SIZE / WORLD_SIZE;
+      const sxT = (worldLeft + WORLD_HALF) * tRatio;
+      const syT = (worldTop + WORLD_HALF) * tRatio;
+      const swT = worldSpan * tRatio;
+      ctx.drawImage(atlas.terrainCanvas, sxT, syT, swT, swT, 0, 0, size, size);
+
+      const bRatio = MAP_BUILDINGS_SIZE / WORLD_SIZE;
+      const sxB = (worldLeft + WORLD_HALF) * bRatio;
+      const syB = (worldTop + WORLD_HALF) * bRatio;
+      const swB = worldSpan * bRatio;
+      ctx.drawImage(atlas.buildingsCanvas, sxB, syB, swB, swB, 0, 0, size, size);
     }
 
-    // Draw real nearby road segments
-    for (let i = 0; i < roads.segments.length; i++) {
-      const s = roads.segments[i];
-      if (
-        s.maxX < hud.x - viewRange ||
-        s.minX > hud.x + viewRange ||
-        s.maxZ < hud.z - viewRange ||
-        s.minZ > hud.z + viewRange
-      ) {
-        continue;
-      }
-      const x0 = half + (s.ax - hud.x) * scale;
-      const y0 = half + (s.az - hud.z) * scale;
-      const x1 = half + (s.bx - hud.x) * scale;
-      const y1 = half + (s.bz - hud.z) * scale;
-
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.lineWidth = s.kind === 'highway' ? 3.5 : s.kind === 'arterial' || s.kind === 'coastal' ? 2.5 : 1.5;
-      ctx.strokeStyle =
-        s.kind === 'highway'
-          ? '#6b7280'
-          : s.kind === 'runway'
-            ? '#9ca3af'
-            : s.kind === 'race'
-              ? '#991b1b'
-              : '#4b5563';
-      ctx.stroke();
+    // 2. Real nearby roads (double-pass: dark casing then asphalt fill)
+    const nearbySegs = roads.segments.filter(
+      (s) =>
+        !(
+          s.maxX < hud.x - viewRange ||
+          s.minX > hud.x + viewRange ||
+          s.maxZ < hud.z - viewRange ||
+          s.minZ > hud.z + viewRange
+        )
+    );
+    for (let i = 0; i < nearbySegs.length; i++) {
+      const s = nearbySegs[i];
+      drawRoadSegmentCased(
+        ctx,
+        s,
+        half + (s.ax - hud.x) * scale,
+        half + (s.az - hud.z) * scale,
+        half + (s.bx - hud.x) * scale,
+        half + (s.bz - hud.z) * scale,
+        scale,
+        'casing'
+      );
+    }
+    for (let i = 0; i < nearbySegs.length; i++) {
+      const s = nearbySegs[i];
+      drawRoadSegmentCased(
+        ctx,
+        s,
+        half + (s.ax - hud.x) * scale,
+        half + (s.az - hud.z) * scale,
+        half + (s.bx - hud.x) * scale,
+        half + (s.bz - hud.z) * scale,
+        scale,
+        'fill'
+      );
     }
 
-    // GPS Route line
+    // 3. GPS Route line (dark halo + bright crimson core)
     if (hud.gpsRoute.length > 1) {
       ctx.beginPath();
       for (let i = 0; i < hud.gpsRoute.length; i++) {
@@ -82,56 +125,146 @@ export function Minimap({ hud, roads, onClick }: MinimapProps) {
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
-      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 5.2;
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.stroke();
+      ctx.lineWidth = 3.0;
       ctx.strokeStyle = '#ef4444';
       ctx.stroke();
     }
 
-    // Nearby drivable vehicles
+    // 4. Nearby Interactable POIs
+    for (let i = 0; i < INTERACTABLE_POIS.length; i++) {
+      const poi = INTERACTABLE_POIS[i];
+      const px = half + (poi.x - hud.x) * scale;
+      const py = half + (poi.z - hud.z) * scale;
+      if (px < 4 || px > size - 4 || py < 4 || py > size - 4) continue;
+      ctx.fillStyle = '#0c0f14';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = POI_COLOR[poi.kind] ?? '#e5e7eb';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Nearby drivable vehicles
     for (const v of hud.nearbyVehicles) {
       const vx = half + (v.x - hud.x) * scale;
       const vy = half + (v.z - hud.z) * scale;
-      if (vx < 0 || vx > size || vy < 0 || vy > size) continue;
-      ctx.fillStyle = v.kind === 'moto' ? '#f59e0b' : '#e5e7eb';
-      ctx.fillRect(vx - 2, vy - 2, 4, 4);
+      if (vx < 4 || vx > size - 4 || vy < 4 || vy > size - 4) continue;
+      ctx.fillStyle = '#0c0f14';
+      ctx.fillRect(vx - 2.8, vy - 2.8, 5.6, 5.6);
+      ctx.fillStyle = v.kind === 'moto' ? '#f59e0b' : '#f3f4f6';
+      ctx.fillRect(vx - 1.8, vy - 1.8, 3.6, 3.6);
     }
 
-    // Player heading chevron centered
+    // 6. Player directional view cone & heading chevron
     ctx.save();
     ctx.translate(half, half);
     ctx.rotate(-hud.heading + Math.PI);
+
+    // Subtle field-of-view cone
     ctx.beginPath();
-    ctx.moveTo(0, -7);
-    ctx.lineTo(5.5, 5.5);
-    ctx.lineTo(0, 2.5);
-    ctx.lineTo(-5.5, 5.5);
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 26, -Math.PI * 0.5 - 0.42, -Math.PI * 0.5 + 0.42);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -7.5);
+    ctx.lineTo(5.8, 5.5);
+    ctx.lineTo(0, 2.4);
+    ctx.lineTo(-5.8, 5.5);
     ctx.closePath();
     ctx.fillStyle = '#dc2626';
     ctx.fill();
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.3;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
     ctx.restore();
 
+    // Inner edge vignette
+    const grad = ctx.createRadialGradient(half, half, half * 0.62, half, half, half);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.45)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
     ctx.restore();
 
-    // Subtle outer hairline ring
+    // Outer crisp bezel ring
     ctx.beginPath();
-    ctx.arc(half, half, half - 1.5, 0, Math.PI * 2);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.arc(half, half, half - 2, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.stroke();
-  }, [hud.x, hud.z, hud.heading, hud.inVehicle, hud.nearbyVehicles, hud.gpsRoute, roads]);
+
+    // Edge-clamped GPS destination marker on bezel when target is off-radar
+    if (hud.gpsTargetPos) {
+      const dx = hud.gpsTargetPos.x - hud.x;
+      const dz = hud.gpsTargetPos.z - hud.z;
+      const dist = Math.hypot(dx, dz);
+      const rEdge = half - 2;
+      if (dist > viewRange * 0.92) {
+        const ang = Math.atan2(dz, dx);
+        const mx = half + Math.cos(ang) * rEdge;
+        const my = half + Math.sin(ang) * rEdge;
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.rotate(ang + Math.PI * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(0, -5);
+        ctx.lineTo(4.5, 4);
+        ctx.lineTo(-4.5, 4);
+        ctx.closePath();
+        ctx.fillStyle = '#ef4444';
+        ctx.fill();
+        ctx.strokeStyle = '#0c0f14';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        const mx = half + dx * scale;
+        const my = half + dz * scale;
+        ctx.fillStyle = '#ef4444';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  }, [
+    hud.x,
+    hud.z,
+    hud.heading,
+    hud.speedKmh,
+    hud.inVehicle,
+    hud.nearbyVehicles,
+    hud.gpsRoute,
+    hud.gpsTargetPos,
+    roads,
+    atlas,
+  ]);
 
   return (
     <button
       onClick={onClick}
-      title="Haritayı Aç (M)"
+      title="Gerçek Şehir Haritasını Aç (M)"
       className="relative group block rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 cursor-pointer"
       aria-label="Haritayı Aç"
     >
-      <canvas ref={canvasRef} width={148} height={148} className="w-[104px] h-[104px] sm:w-[132px] sm:h-[132px] block rounded-full" />
-      <span className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-mono-num font-semibold text-white/75 tracking-wider">
+      <canvas
+        ref={canvasRef}
+        className="w-[116px] h-[116px] sm:w-[144px] sm:h-[144px] block rounded-full"
+      />
+      <span className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-mono-num font-bold text-white/90 bg-[#0a0b0e]/85 px-1 rounded leading-tight">
         K
       </span>
     </button>

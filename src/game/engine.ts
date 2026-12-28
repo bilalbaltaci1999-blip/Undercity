@@ -81,6 +81,8 @@ export class UndercityEngine {
   private gpsTargetName: string | null = null;
   private gpsTargetPos: WorldPoint | null = null;
   private gpsRoute: WorldPoint[] = [];
+  private gpsRerouteTimer = 0;
+  private readonly totalRoadKm: number;
 
   private readonly input: InputState = {
     forward: 0,
@@ -154,6 +156,7 @@ export class UndercityEngine {
     this.env = new EnvironmentSystem(this.scene, cfg);
     this.audio = new AudioSystem();
     this.world = new WorldManager(this.scene, this.mats);
+    this.totalRoadKm = this.world.roads.getTotalRoadKm();
     this.player = new PlayerController(this.mats.contactShadowTex);
     this.scene.add(this.player.group);
 
@@ -467,20 +470,27 @@ export class UndercityEngine {
 
   public teleportTo(x: number, z: number): void {
     const cfg = GRAPHICS_PROFILES[this.quality];
+    const safe = this.world.roads.findSafeRoadPoint(x, z);
+    const tx = safe.x;
+    const tz = safe.z;
     if (this.activeVehicle) {
-      this.activeVehicle.x = x;
-      this.activeVehicle.z = z;
+      this.activeVehicle.x = tx;
+      this.activeVehicle.z = tz;
+      this.activeVehicle.heading = safe.heading;
       this.activeVehicle.speed = 0;
       this.activeVehicle.syncTransform();
-      this.player.x = x;
-      this.player.z = z;
+      this.player.x = tx;
+      this.player.z = tz;
+      this.cameraYaw = safe.heading + Math.PI;
     } else {
-      this.player.resetAt(x, z);
+      this.player.resetAt(tx, tz);
+      this.player.heading = safe.heading;
+      this.cameraYaw = safe.heading + Math.PI;
     }
-    this.world.updateStreaming(x, z, cfg.chunkRadius, cfg.treesPerChunkFactor, true);
-    this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, x, z);
+    this.world.updateStreaming(tx, tz, cfg.chunkRadius, cfg.treesPerChunkFactor, true);
+    this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, tx, tz);
     if (this.gpsTargetPos) {
-      this.gpsRoute = this.world.roads.findRoute(x, z, this.gpsTargetPos.x, this.gpsTargetPos.z);
+      this.gpsRoute = this.world.roads.findRoute(tx, tz, this.gpsTargetPos.x, this.gpsTargetPos.z);
       this.world.setGpsRoute(this.gpsRoute);
     }
     this.emitHud();
@@ -763,9 +773,25 @@ export class UndercityEngine {
       this.saveDiscovered();
     }
 
-    // Clear GPS route on arrival
-    if (this.gpsTargetPos && Math.hypot(fx - this.gpsTargetPos.x, fz - this.gpsTargetPos.z) < 38) {
-      this.clearGps();
+    // Clear GPS route on arrival or auto-recalculate if player goes far off-route
+    if (this.gpsTargetPos) {
+      if (Math.hypot(fx - this.gpsTargetPos.x, fz - this.gpsTargetPos.z) < 38) {
+        this.clearGps();
+      } else {
+        this.gpsRerouteTimer += dt;
+        if (this.gpsRerouteTimer >= 2.5 && this.gpsRoute.length > 1) {
+          this.gpsRerouteTimer = 0;
+          let minRouteDist = Infinity;
+          for (let i = 0; i < this.gpsRoute.length; i++) {
+            const d = Math.hypot(fx - this.gpsRoute[i].x, fz - this.gpsRoute[i].z);
+            if (d < minRouteDist) minRouteDist = d;
+          }
+          if (minRouteDist > 220) {
+            this.gpsRoute = this.world.roads.findRoute(fx, fz, this.gpsTargetPos.x, this.gpsTargetPos.z);
+            this.world.setGpsRoute(this.gpsRoute);
+          }
+        }
+      }
     }
 
     // Engine & ambient audio update
@@ -927,7 +953,25 @@ export class UndercityEngine {
       triangles: this.renderer.info.render.triangles,
       prompt,
       gpsTargetName: this.gpsTargetName,
-      gpsDistanceM: this.gpsTargetPos ? Math.round(Math.hypot(fx - this.gpsTargetPos.x, fz - this.gpsTargetPos.z)) : null,
+      gpsTargetPos: this.gpsTargetPos,
+      gpsDistanceM: this.gpsTargetPos
+        ? Math.round(
+            this.gpsRoute.length > 1
+              ? this.world.roads.computeRouteLength(this.gpsRoute)
+              : Math.hypot(fx - this.gpsTargetPos.x, fz - this.gpsTargetPos.z)
+          )
+        : null,
+      gpsEtaSec: this.gpsTargetPos
+        ? Math.max(
+            5,
+            Math.round(
+              (this.gpsRoute.length > 1
+                ? this.world.roads.computeRouteLength(this.gpsRoute)
+                : Math.hypot(fx - this.gpsTargetPos.x, fz - this.gpsTargetPos.z)) / 26
+            )
+          )
+        : null,
+      totalRoadKm: this.totalRoadKm,
       isNight: this.nightFactor > 0.45,
       nearbyVehicles: this.vehicles.map((veh) => ({ x: veh.x, z: veh.z, kind: veh.kind })),
       gpsRoute: this.gpsRoute,

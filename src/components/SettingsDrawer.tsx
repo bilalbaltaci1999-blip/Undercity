@@ -1,4 +1,5 @@
 import { X, Volume2, VolumeX } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   GRAPHICS_PROFILES,
   GraphicsQuality,
@@ -170,6 +171,8 @@ export function SettingsDrawer({
                 {showTouchControls ? 'Açık' : 'Otomatik / Kapalı'}
               </span>
             </button>
+
+            <PWAInstallButton variant="settings" />
           </section>
 
           {/* Real Measured Performance Metrics */}

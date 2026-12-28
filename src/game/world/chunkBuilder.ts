@@ -6,6 +6,19 @@ import { RoadNetwork } from './roadNetwork';
 import { groundHeightAt, terrainColorAt } from './terrain';
 import { CHUNK_SIZE, WATER_LEVEL, chunkCenter, mulberry32 } from './worldConfig';
 
+export interface BuildingLot {
+  wx: number;
+  wz: number;
+  lx: number;
+  lz: number;
+  w: number;
+  d: number;
+  h: number;
+  rotY: number;
+  zone: DistrictDef['zoneType'];
+  seed: number;
+}
+
 export interface BuiltChunk {
   key: string;
   cx: number;
@@ -248,6 +261,7 @@ function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX:
 function addSpecialDistrictLandmarks(
   group: THREE.Group,
   mats: MaterialLibrary,
+  geometries: THREE.BufferGeometry[],
   centerX: number,
   centerZ: number
 ): void {
@@ -312,7 +326,6 @@ function addSpecialDistrictLandmarks(
     banner.scale.set(22, 2.1, 0.25);
     arch.add(pL, pR, beam, banner);
 
-    // Grandstand seating block beside pit lane
     const stand = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
     stand.position.set(0, 0, -28);
     stand.scale.set(78, 8.5, 16);
@@ -328,27 +341,115 @@ function addSpecialDistrictLandmarks(
   const pondLz = -1350 - centerZ;
   if (Math.abs(pondLx) < CHUNK_SIZE * 0.65 && Math.abs(pondLz) < CHUNK_SIZE * 0.65) {
     const wy = groundHeightAt(0, -1350);
-    const basin = new THREE.Mesh(
-      new THREE.CylinderGeometry(42, 44, 0.7, 28),
-      mats.concreteDarkMat
-    );
+    const basinGeo = new THREE.CylinderGeometry(42, 44, 0.7, 28);
+    const waterGeo = new THREE.CylinderGeometry(39.5, 39.5, 0.5, 28);
+    const plinthGeo = new THREE.CylinderGeometry(3.5, 5.2, 3.2, 16);
+    const crownGeo = new THREE.CylinderGeometry(6.5, 2.8, 0.9, 16);
+    geometries.push(basinGeo, waterGeo, plinthGeo, crownGeo);
+
+    const basin = new THREE.Mesh(basinGeo, mats.concreteDarkMat);
     basin.position.set(pondLx, wy + 0.15, pondLz);
-    const water = new THREE.Mesh(
-      new THREE.CylinderGeometry(39.5, 39.5, 0.5, 28),
-      mats.waterMat
-    );
+    const water = new THREE.Mesh(waterGeo, mats.waterMat);
     water.position.set(pondLx, wy + 0.34, pondLz);
-    const plinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.5, 5.2, 3.2, 16),
-      mats.metalTrimMat
-    );
+    const plinth = new THREE.Mesh(plinthGeo, mats.metalTrimMat);
     plinth.position.set(pondLx, wy + 1.8, pondLz);
-    const crown = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.5, 2.8, 0.9, 16),
-      mats.kerbWhiteMat
-    );
+    const crown = new THREE.Mesh(crownGeo, mats.kerbWhiteMat);
     crown.position.set(pondLx, wy + 3.6, pondLz);
     group.add(basin, water, plinth, crown);
+  }
+
+  // 4. Downtown Central Obelisk Monument at (0, -28)
+  const monLx = 0 - centerX;
+  const monLz = -28 - centerZ;
+  if (Math.abs(monLx) < CHUNK_SIZE * 0.6 && Math.abs(monLz) < CHUNK_SIZE * 0.6) {
+    const wy = groundHeightAt(0, -28);
+    const mon = new THREE.Group();
+    mon.position.set(monLx, wy, monLz);
+    const step1 = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    step1.scale.set(16, 1.0, 16);
+    const step2 = new THREE.Mesh(sharedUnitBox, mats.sidewalkMat);
+    step2.position.y = 1.0;
+    step2.scale.set(11, 1.2, 11);
+    const obelisk = new THREE.Mesh(sharedUnitBox, mats.glassTowers[0]);
+    obelisk.position.y = 2.2;
+    obelisk.scale.set(3.2, 26, 3.2);
+    const cap = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
+    cap.position.y = 28.2;
+    cap.scale.set(1.8, 3.4, 1.8);
+    mon.add(step1, step2, obelisk, cap);
+    group.add(mon);
+  }
+
+  // 5. UNDERCITY Stadium / Arena at (-1450, 1280)
+  const stdLx = -1450 - centerX;
+  const stdLz = 1280 - centerZ;
+  if (Math.abs(stdLx) < CHUNK_SIZE * 0.7 && Math.abs(stdLz) < CHUNK_SIZE * 0.7) {
+    const wy = groundHeightAt(-1450, 1280);
+    const std = new THREE.Group();
+    std.position.set(stdLx, wy, stdLz);
+
+    const pitch = new THREE.Mesh(sharedUnitBox, mats.foliageMat);
+    pitch.position.y = 0.05;
+    pitch.scale.set(92, 0.4, 134);
+    std.add(pitch);
+
+    // Solid 16-segment radial stadium bowl & roof canopy (visible from both inside & outside)
+    const segs = 16;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const sx = Math.sin(a) * 82;
+      const sz = Math.cos(a) * 104;
+      const bay = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+      bay.position.set(sx, 0, sz);
+      bay.rotation.y = a;
+      bay.scale.set(42, 20, 22);
+      std.add(bay);
+
+      const canopy = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+      canopy.position.set(sx * 0.96, 20.2, sz * 0.96);
+      canopy.rotation.y = a;
+      canopy.scale.set(44, 1.4, 28);
+      std.add(canopy);
+    }
+
+    for (const sx of [-68, 68]) {
+      for (const sz of [-90, 90]) {
+        const pylon = new THREE.Mesh(sharedUnitBox, mats.lampPoleMat);
+        pylon.position.set(sx, 0, sz);
+        pylon.scale.set(2.0, 44, 2.0);
+        const lamp = new THREE.Mesh(sharedUnitBox, mats.lampBulbMat);
+        lamp.position.set(sx, 43.2, sz);
+        lamp.scale.set(7.5, 2.2, 2.2);
+        std.add(pylon, lamp);
+      }
+    }
+    group.add(std);
+  }
+
+  // 6. Coastal Lighthouse at (-1180, 2900)
+  const lhLx = -1180 - centerX;
+  const lhLz = 2900 - centerZ;
+  if (Math.abs(lhLx) < CHUNK_SIZE * 0.65 && Math.abs(lhLz) < CHUNK_SIZE * 0.65) {
+    const wy = Math.max(WATER_LEVEL + 0.5, groundHeightAt(-1180, 2900));
+    const lh = new THREE.Group();
+    lh.position.set(lhLx, wy - 0.5, lhLz);
+    const deck = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    deck.scale.set(18, 2.2, 18);
+    const towerGeo = new THREE.CylinderGeometry(3.2, 5.1, 30, 14);
+    const stripeGeo = new THREE.CylinderGeometry(3.8, 4.4, 7.5, 14);
+    geometries.push(towerGeo, stripeGeo);
+    const tower = new THREE.Mesh(towerGeo, mats.kerbWhiteMat);
+    tower.position.y = 17.2;
+    const stripe = new THREE.Mesh(stripeGeo, mats.kerbRedMat);
+    stripe.position.y = 19.5;
+    const lantern = new THREE.Mesh(sharedUnitBox, mats.lampBulbMat);
+    lantern.position.y = 32.5;
+    lantern.scale.set(4.6, 4.0, 4.6);
+    const dome = new THREE.Mesh(sharedUnitBox, mats.kerbRedMat);
+    dome.position.y = 36.5;
+    dome.scale.set(5.4, 1.8, 5.4);
+    lh.add(deck, tower, stripe, lantern, dome);
+    group.add(lh);
   }
 }
 
@@ -411,6 +512,87 @@ function addBillboard(
   faceB.position.z = -0.36;
   g.add(pylon, frame, faceF, faceB);
   group.add(g);
+}
+
+export function computeChunkBuildingLots(
+  cx: number,
+  cz: number,
+  roads: RoadNetwork
+): BuildingLot[] {
+  const center = chunkCenter(cx, cz);
+  const district = getDistrictAt(center.x, center.z);
+  const rng = mulberry32(cx * 73856093 ^ cz * 19349663 ^ 918273);
+  const lots: BuildingLot[] = [];
+
+  const isUrban = district.buildingDensity > 0.15;
+  const lotStep =
+    district.zoneType === 'highrise' || district.zoneType === 'core'
+      ? 48
+      : district.zoneType === 'industrial' || district.zoneType === 'logistics' || district.zoneType === 'mall'
+        ? 64
+        : district.zoneType === 'villa'
+          ? 58
+          : 44;
+
+  const half = CHUNK_SIZE * 0.5 - 22;
+  for (let gx = -half; gx <= half; gx += lotStep) {
+    for (let gz = -half; gz <= half; gz += lotStep) {
+      if (!isUrban && rng() > 0.08) continue;
+      if (rng() > district.buildingDensity) continue;
+
+      const lx = gx + (rng() - 0.5) * 9;
+      const lz = gz + (rng() - 0.5) * 9;
+      const wx = center.x + lx;
+      const wz = center.z + lz;
+
+      // Skip ocean, steep peaks, and special landmark clearzones
+      const wy = groundHeightAt(wx, wz);
+      if (wy < WATER_LEVEL + 1.0 || wy > 52) continue;
+      if (Math.hypot(wx, wz + 1350) < 280) continue; // Grand Park green space
+      if (Math.hypot(wx - 3450, wz + 1250) < 520) continue; // Raceway track area
+      if (Math.hypot(wx + 1450, wz - 1280) < 165) continue; // Stadium arena
+      if (Math.hypot(wx + 1180, wz - 2900) < 52) continue; // Lighthouse headland
+      if (Math.abs(wx + 2850) < 780 && Math.abs(wz - 2240) < 125) continue; // Runway clearzone
+      if (Math.hypot(wx, wz + 12) < 52) continue; // Spawn plaza + obelisk monument
+
+      const bw =
+        district.zoneType === 'industrial' || district.zoneType === 'logistics'
+          ? 30 + rng() * 18
+          : district.zoneType === 'mall'
+            ? 34 + rng() * 16
+            : district.zoneType === 'villa'
+              ? 14 + rng() * 8
+              : 18 + rng() * 16;
+      const bd =
+        district.zoneType === 'industrial' || district.zoneType === 'logistics'
+          ? 24 + rng() * 14
+          : district.zoneType === 'villa'
+            ? 12 + rng() * 7
+            : 18 + rng() * 16;
+
+      // Road clearance check so NO building ever sits on a road
+      const halfDiag = Math.hypot(bw, bd) * 0.52 + 4.2;
+      const { dist: roadDist } = roads.distanceToNearestRoad(wx, wz);
+      if (roadDist < halfDiag) continue;
+
+      const bh = district.minHeight + rng() * (district.maxHeight - district.minHeight);
+      const rotY = Math.floor(rng() * 4) * (Math.PI / 2);
+
+      lots.push({
+        wx,
+        wz,
+        lx,
+        lz,
+        w: bw,
+        d: bd,
+        h: bh,
+        rotY,
+        zone: district.zoneType,
+        seed: rng(),
+      });
+    }
+  }
+  return lots;
 }
 
 export function buildChunk(
@@ -659,78 +841,38 @@ export function buildChunk(
     }
   }
 
-  // 3. Special Landmarks (Airport control tower, Marina piers/cranes, Raceway arch, Park pond)
+  // 3. Special Landmarks (Airport control tower, Marina piers/cranes, Raceway arch, Park pond, Stadium, Lighthouse, Obelisk)
   addAirportLandmarks(group, mats, center.x, center.z);
-  addSpecialDistrictLandmarks(group, mats, center.x, center.z);
+  addSpecialDistrictLandmarks(group, mats, geometries, center.x, center.z);
 
-  // 4. Deterministic Buildings — strictly clear of roads & water
-  const isUrban = district.buildingDensity > 0.15;
-  const lotStep =
-    district.zoneType === 'highrise' || district.zoneType === 'core'
-      ? 58
-      : district.zoneType === 'industrial' || district.zoneType === 'logistics' || district.zoneType === 'mall'
-        ? 72
-        : district.zoneType === 'villa'
-          ? 64
-          : 50;
+  // 4. Deterministic Buildings — exact same footprints rendered on the real city map!
+  const buildingLots = computeChunkBuildingLots(cx, cz, roads);
+  for (let i = 0; i < buildingLots.length; i++) {
+    const lot = buildingLots[i];
+    const wy = groundHeightAt(lot.wx, lot.wz);
+    makeBuildingVariant(
+      group,
+      mats,
+      district,
+      lot.lx,
+      wy,
+      lot.lz,
+      lot.w,
+      lot.d,
+      lot.h,
+      lot.rotY,
+      rng
+    );
 
-  const half = CHUNK_SIZE * 0.5 - 26;
-  for (let gx = -half; gx <= half; gx += lotStep) {
-    for (let gz = -half; gz <= half; gz += lotStep) {
-      if (!isUrban && rng() > 0.08) continue;
-      if (rng() > district.buildingDensity) continue;
-
-      const lx = gx + (rng() - 0.5) * 10;
-      const lz = gz + (rng() - 0.5) * 10;
-      const wx = center.x + lx;
-      const wz = center.z + lz;
-
-      // Skip ocean, steep peaks, and Grand Park pond
-      const wy = groundHeightAt(wx, wz);
-      if (wy < WATER_LEVEL + 1.0 || wy > 52) continue;
-      if (Math.hypot(wx, wz + 1350) < 280) continue; // Park green space
-      if (Math.hypot(wx - 3450, wz + 1250) < 520) continue; // Raceway track area
-      if (Math.abs(wx + 2850) < 760 && Math.abs(wz - 2240) < 120) continue; // Runway clearzone
-      // Keep spawn plaza right at (0, 0) open
-      if (Math.hypot(wx, wz) < 38) continue;
-
-      // Determine building footprint
-      const bw =
-        district.zoneType === 'industrial' || district.zoneType === 'logistics'
-          ? 30 + rng() * 18
-          : district.zoneType === 'mall'
-            ? 34 + rng() * 16
-            : district.zoneType === 'villa'
-              ? 14 + rng() * 8
-              : 18 + rng() * 16;
-      const bd =
-        district.zoneType === 'industrial' || district.zoneType === 'logistics'
-          ? 24 + rng() * 14
-          : district.zoneType === 'villa'
-            ? 12 + rng() * 7
-            : 18 + rng() * 16;
-
-      // Check road clearance carefully so NO building ever sits on a road
-      const halfDiag = Math.hypot(bw, bd) * 0.52 + 4.5;
-      const { dist: roadDist } = roads.distanceToNearestRoad(wx, wz);
-      if (roadDist < halfDiag) continue;
-
-      const bh = district.minHeight + rng() * (district.maxHeight - district.minHeight);
-      const rotY = Math.floor(rng() * 4) * (Math.PI / 2);
-
-      makeBuildingVariant(group, mats, district, lx, wy, lz, bw, bd, bh, rotY, rng);
-
-      // Register world-space AABB collider
-      const hw = rotY === Math.PI / 2 || rotY === (Math.PI * 3) / 2 ? bd * 0.5 : bw * 0.5;
-      const hd = rotY === Math.PI / 2 || rotY === (Math.PI * 3) / 2 ? bw * 0.5 : bd * 0.5;
-      colliders.push({
-        minX: wx - hw,
-        maxX: wx + hw,
-        minZ: wz - hd,
-        maxZ: wz + hd,
-        maxY: wy + bh,
-      });
-    }
+    const hw = lot.rotY === Math.PI / 2 || lot.rotY === (Math.PI * 3) / 2 ? lot.d * 0.5 : lot.w * 0.5;
+    const hd = lot.rotY === Math.PI / 2 || lot.rotY === (Math.PI * 3) / 2 ? lot.w * 0.5 : lot.d * 0.5;
+    colliders.push({
+      minX: lot.wx - hw,
+      maxX: lot.wx + hw,
+      minZ: lot.wz - hd,
+      maxZ: lot.wz + hd,
+      maxY: wy + lot.h,
+    });
   }
 
   // 5. Trees (InstancedMesh for high density & low draw calls)

@@ -100,108 +100,128 @@ export class RoadNetwork {
   }
 
   private buildNetwork(): void {
-    // 1. Primary urban arterial grid (500 m spacing aligned cleanly across chunks)
-    // Covers central metro from x = -2000..+2000, z = -2000..+2500
-    const gridMinX = -2000;
-    const gridMaxX = 2000;
+    // 1. Primary urban arterial grid (500 m spacing across expanded 5 × 5 km basin)
+    const gridMinX = -2500;
+    const gridMaxX = 2500;
     const gridMinZ = -2000;
     const gridMaxZ = 2500;
     const majorStep = 500;
 
+    // Split inner core [-1500..1500] at 250 m so EVERY inner street crossing is a real graph node
+    const inInnerX = (x: number) => x >= -1500 && x <= 1500;
+    const inInnerZ = (z: number) => z >= -1000 && z <= 1000;
+
     for (let x = gridMinX; x <= gridMaxX; x += majorStep) {
       for (let z = gridMinZ; z < gridMaxZ; z += majorStep) {
-        // Leave Grand Park interior green (x=0, z=-1500..-1000)
+        // Leave Grand Park interior lush green (x=0, z=-1500..-1000)
         if (x === 0 && z === -1500) continue;
-        const isMain = x === 0 || z === 0 || x === 500 || x === -500 || z === 500 || z === -500;
+        // Skip Stadium footprint around (-1450, 1280)
+        if (x === -1500 && z === 1000) continue;
+        const isMain = Math.abs(x) <= 500 || z === 0;
         const width = isMain ? 18 : 14;
         const lanes = isMain ? 4 : 2;
-        this.addEdge(x, z, x, z + majorStep, width, lanes, 'arterial', true, true);
+        if (inInnerX(x) && inInnerZ(z) && inInnerZ(z + majorStep)) {
+          this.addEdge(x, z, x, z + 250, width, lanes, 'arterial', true, true);
+          this.addEdge(x, z + 250, x, z + 500, width, lanes, 'arterial', true, true);
+        } else {
+          this.addEdge(x, z, x, z + majorStep, width, lanes, 'arterial', true, true);
+        }
       }
     }
 
     for (let z = gridMinZ; z <= gridMaxZ; z += majorStep) {
       for (let x = gridMinX; x < gridMaxX; x += majorStep) {
-        const isMain = z === 0 || z === 500 || z === -500 || z === 1000;
+        const isMain = Math.abs(z) <= 500 || z === 1000;
         const width = isMain ? 18 : 14;
         const lanes = isMain ? 4 : 2;
-        this.addEdge(x, z, x + majorStep, z, width, lanes, 'arterial', true, true);
-      }
-    }
-
-    // 2. Dense inner local streets (125 m / 250 m blocks inside core downtown/skyscrapers/financial/oldtown)
-    const innerCoords = [-1000, -750, -500, -250, 0, 250, 500, 750, 1000];
-    for (const x of innerCoords) {
-      for (let z = -1000; z < 1000; z += 250) {
-        if (x % 500 === 0 && z % 500 === 0 && z + 250 <= 1000) {
-          this.addEdge(x, z, x, z + 250, 16, 4, 'arterial', true, true);
-          this.addEdge(x, z + 250, x, z + 500, 16, 4, 'arterial', true, true);
-        } else if (x % 500 !== 0) {
-          this.addEdge(x, z, x, z + 250, 10.5, 2, 'street');
-        }
-      }
-    }
-    for (const z of innerCoords) {
-      for (let x = -1000; x < 1000; x += 250) {
-        if (z % 500 !== 0) {
-          this.addEdge(x, z, x + 250, z, 10.5, 2, 'street');
+        if (inInnerZ(z) && inInnerX(x) && inInnerX(x + majorStep)) {
+          this.addEdge(x, z, x + 250, z, width, lanes, 'arterial', true, true);
+          this.addEdge(x + 250, z, x + 500, z, width, lanes, 'arterial', true, true);
+        } else {
+          this.addEdge(x, z, x + majorStep, z, width, lanes, 'arterial', true, true);
         }
       }
     }
 
-    // 3. Coastal Boulevard (connecting Airport, Beach, Nightlife, and Marina)
+    // 2. Dense inner local streets (250 m blocks inside expanded 3 × 2 km urban core)
+    const innerXs: number[] = [];
+    for (let x = -1500; x <= 1500; x += 250) innerXs.push(x);
+    const innerZs: number[] = [];
+    for (let z = -1000; z <= 1000; z += 250) innerZs.push(z);
+
+    for (const x of innerXs) {
+      if (x % 500 === 0) continue;
+      for (let i = 0; i < innerZs.length - 1; i++) {
+        this.addEdge(x, innerZs[i], x, innerZs[i + 1], 10.5, 2, 'street');
+      }
+    }
+    for (const z of innerZs) {
+      if (z % 500 === 0) continue;
+      for (let i = 0; i < innerXs.length - 1; i++) {
+        this.addEdge(innerXs[i], z, innerXs[i + 1], z, 10.5, 2, 'street');
+      }
+    }
+
+    // Secondary Stadium ring access around (-1450, 1280)
+    this.addEdge(-1500, 1000, -1750, 1000, 14, 2, 'arterial');
+    this.addEdge(-1750, 1000, -1750, 1500, 14, 2, 'arterial');
+    this.addEdge(-1750, 1500, -1500, 1500, 14, 2, 'arterial');
+
+    // 3. Coastal Boulevard (connecting Airport, Lighthouse, Beach, Nightlife & Marina)
     const coastPts: WorldPoint[] = [
       { x: -3200, z: 2680 },
-      { x: -2400, z: 2740 },
-      { x: -1600, z: 2720 },
-      { x: -1000, z: 2680 },
+      { x: -2500, z: 2740 },
+      { x: -2000, z: 2720 },
+      { x: -1500, z: 2700 },
+      { x: -1000, z: 2700 },
       { x: -500, z: 2740 },
       { x: 0, z: 2760 },
       { x: 500, z: 2760 },
       { x: 1000, z: 2740 },
       { x: 1500, z: 2740 },
       { x: 2000, z: 2760 },
-      { x: 2600, z: 2700 },
+      { x: 2500, z: 2720 },
+      { x: 3100, z: 2640 },
     ];
     this.addPolyline(coastPts, 18, 4, 'coastal');
 
     // Vertical feeders to Coastline
-    for (const x of [-1500, -1000, -500, 0, 500, 1000, 1500, 2000]) {
+    for (const x of [-2500, -2000, -1500, -1000, -500, 0, 500, 1000, 1500, 2000, 2500]) {
       const nearest = coastPts.find((p) => p.x === x);
       if (nearest) {
         this.addEdge(x, 2500, x, nearest.z, 14, 2, 'arterial', true, false);
       }
     }
 
-    // 4. Outer Ring Highway (Çevre Otoyolu — 24-segment smooth beltway around R ≈ 2250..2550)
+    // 4. Expanded Outer Ring Highway (Çevre Otoyolu — 28-segment beltway around R ≈ 2780)
     const ringPts: WorldPoint[] = [];
-    const ringCount = 24;
+    const ringCount = 28;
     for (let i = 0; i < ringCount; i++) {
       const a = (i / ringCount) * Math.PI * 2;
-      const rx = Math.cos(a) * 2350;
-      const rz = Math.sin(a) * 2350;
-      // Keep southern arc slightly inland from beach
-      ringPts.push({ x: Math.round(rx), z: Math.round(Math.min(rz, 2320)) });
+      const rx = Math.cos(a) * 2780;
+      const rz = Math.sin(a) * 2780;
+      ringPts.push({ x: Math.round(rx), z: Math.round(Math.min(rz, 2360)) });
     }
     this.addPolyline(ringPts, 24, 6, 'highway', true);
 
-    // Connect city grid edges directly to the Ring Highway
+    // Connect expanded city grid edges cleanly to the Ring Highway
     const ringLinks: Array<[WorldPoint, WorldPoint]> = [
-      [{ x: 0, z: -2000 }, ringPts[18]], // North
-      [{ x: 2000, z: 0 }, ringPts[0]], // East
-      [{ x: -2000, z: 0 }, ringPts[12]], // West
-      [{ x: 0, z: 2000 }, ringPts[6]], // South
-      [{ x: 1500, z: -1500 }, ringPts[21]], // NE
-      [{ x: -1500, z: -1500 }, ringPts[15]], // NW
-      [{ x: 1500, z: 1500 }, ringPts[3]], // SE
-      [{ x: -1500, z: 1500 }, ringPts[9]], // SW
+      [{ x: 0, z: -2000 }, ringPts[21]], // North
+      [{ x: 2500, z: 0 }, ringPts[0]], // East
+      [{ x: -2500, z: 0 }, ringPts[14]], // West
+      [{ x: 0, z: 2000 }, ringPts[7]], // South
+      [{ x: 2000, z: -1500 }, ringPts[24]], // NE
+      [{ x: -2000, z: -1500 }, ringPts[18]], // NW
+      [{ x: 2000, z: 1500 }, ringPts[3]], // SE
+      [{ x: -2000, z: 1500 }, ringPts[10]], // SW
     ];
     for (const [p0, p1] of ringLinks) {
       this.addEdge(p0.x, p0.z, p1.x, p1.z, 20, 4, 'highway');
     }
 
-    // 5. North Radial Highway + Winding Mountain Road up to z = -5000
-    const mountainPts: WorldPoint[] = [{ x: 0, z: -2350 }];
-    for (let z = -2650; z >= -4950; z -= 300) {
+    // 5. North Radial Highway + Winding Mountain Road up to z = -4950
+    const mountainPts: WorldPoint[] = [ringPts[21]];
+    for (let z = -3050; z >= -4950; z -= 300) {
       mountainPts.push({
         x: Math.round(Math.sin(z * 0.0022) * 320),
         z,
@@ -209,11 +229,25 @@ export class RoadNetwork {
     }
     this.addPolyline(mountainPts, 14, 2, 'mountain');
 
+    // Northern Scenic Cross-Mountain Pass (connects Batıkent -> Mountain Summit -> Forest)
+    this.addPolyline(
+      [
+        { x: -3950, z: -850 },
+        { x: -3600, z: -2250 },
+        { x: -2600, z: -3650 },
+        { x: -1200, z: -4350 },
+        mountainPts[mountainPts.length - 2],
+      ],
+      12,
+      2,
+      'mountain'
+    );
+
     // 6. East Radial Highway -> Logistics, Industrial, Raceway, Forest & Eastern Outskirts
     this.addPolyline(
       [
-        { x: 2350, z: 0 },
-        { x: 2680, z: -320 },
+        ringPts[0],
+        { x: 3150, z: -260 },
         { x: 3450, z: -680 },
         { x: 4300, z: -680 },
         { x: 5100, z: -350 },
@@ -222,19 +256,21 @@ export class RoadNetwork {
       4,
       'highway'
     );
-    // Logistics & Industrial loop
+    // Logistics & Industrial expanded loop + East Suburb grid
     this.addPolyline(
       [
-        { x: 2000, z: 1500 },
-        { x: 2350, z: 1450 },
-        { x: 2950, z: 1450 },
-        { x: 3250, z: 700 },
-        { x: 2680, z: -320 },
+        { x: 2500, z: 1500 },
+        { x: 3100, z: 1450 },
+        { x: 3550, z: 750 },
+        { x: 3150, z: -260 },
       ],
       16,
       4,
       'arterial'
     );
+    this.addEdge(3550, 750, 4250, 750, 12, 2, 'street');
+    this.addEdge(4250, 750, 4300, -680, 12, 2, 'street');
+    this.addEdge(3100, 1450, 3100, 2640, 14, 2, 'arterial');
     // Branch north into Forest Reserve
     this.addPolyline(
       [
@@ -242,18 +278,18 @@ export class RoadNetwork {
         { x: 3650, z: -2900 },
         { x: 3900, z: -3900 },
         { x: 2600, z: -4350 },
-        { x: 320, z: -4450 },
+        mountainPts[mountainPts.length - 2],
       ],
       12,
       2,
       'mountain'
     );
 
-    // 7. West Radial Highway -> Outlying Town (Batıkent) & Airport
+    // 7. West Radial Highway -> Expanded Outlying Town (Batıkent) & Airport
     this.addPolyline(
       [
-        { x: -2350, z: 0 },
-        { x: -3100, z: -150 },
+        ringPts[14],
+        { x: -3350, z: -150 },
         { x: -3950, z: -350 },
         { x: -4950, z: -350 },
       ],
@@ -261,25 +297,29 @@ export class RoadNetwork {
       4,
       'highway'
     );
-    // Town local loop
+    // Expanded Batıkent town street grid
     this.addPolyline(
       [
+        { x: -3950, z: -850 },
+        { x: -4550, z: -850 },
+        { x: -4550, z: 350 },
+        { x: -3950, z: 350 },
         { x: -3950, z: -350 },
         { x: -3950, z: -850 },
-        { x: -4450, z: -850 },
-        { x: -4450, z: 250 },
-        { x: -3950, z: 250 },
-        { x: -3950, z: -350 },
       ],
-      11,
+      11.5,
       2,
       'street'
     );
-    // Highway to Airport terminal
+    this.addEdge(-4550, -350, -3950, -350, 11.5, 2, 'street');
+    this.addEdge(-4950, -350, -4950, 350, 11.5, 2, 'street');
+    this.addEdge(-4950, 350, -4550, 350, 11.5, 2, 'street');
+
+    // Highway to Airport terminal + Terminal Apron Loop
     this.addPolyline(
       [
-        { x: -2350, z: 1500 },
-        { x: -2550, z: 1950 },
+        { x: -2500, z: 1500 },
+        { x: -2650, z: 1960 },
         { x: -2850, z: 2050 },
         { x: -3200, z: 2680 },
       ],
@@ -287,15 +327,16 @@ export class RoadNetwork {
       4,
       'highway'
     );
-    this.addEdge(-3950, 250, -3450, 1750, 14, 2, 'arterial');
-    this.addEdge(-3450, 1750, -2550, 1950, 14, 2, 'arterial');
+    this.addEdge(-3950, 350, -3450, 1750, 14, 2, 'arterial');
+    this.addEdge(-3450, 1750, -2650, 1960, 14, 2, 'arterial');
+    this.addEdge(-3450, 1750, -3450, 2240, 14, 2, 'arterial');
 
     // 8. Airport Main Runway (visual & drivable wide asphalt strip)
-    this.addEdge(-3600, 2240, -2100, 2240, 48, 2, 'runway');
+    this.addEdge(-3650, 2240, -2050, 2240, 48, 2, 'runway');
 
     // 9. Raceway Closed Asphalt Circuit at (3450, -1250)
     const racePts: WorldPoint[] = [];
-    const raceSegs = 24;
+    const raceSegs = 28;
     for (let i = 0; i < raceSegs; i++) {
       const a = (i / raceSegs) * Math.PI * 2;
       const rx = 3450 + Math.cos(a) * 460 + Math.cos(a * 2) * 85;
@@ -304,7 +345,7 @@ export class RoadNetwork {
     }
     this.addPolyline(racePts, 20, 4, 'race', true);
     // Pit lane entry connecting East Highway to Raceway
-    this.addEdge(3450, -680, racePts[6].x, racePts[6].z, 16, 2, 'arterial');
+    this.addEdge(3450, -680, racePts[7].x, racePts[7].z, 16, 2, 'arterial');
 
     // Mark true intersections
     for (const node of this.nodes) {
@@ -459,5 +500,41 @@ export class RoadNetwork {
       { x: fromX, z: fromZ },
       { x: toX, z: toZ },
     ];
+  }
+
+  public computeRouteLength(route: WorldPoint[]): number {
+    let len = 0;
+    for (let i = 1; i < route.length; i++) {
+      len += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+    }
+    return len;
+  }
+
+  /**
+   * Snaps any world coordinate onto the nearest safe road centerline & heading
+   * so map teleports never drop the player inside a building or ocean.
+   */
+  public findSafeRoadPoint(x: number, z: number): { x: number; z: number; heading: number } {
+    let bestDist = Infinity;
+    let bestX = x;
+    let bestZ = z;
+    let bestHeading = Math.PI;
+    for (let i = 0; i < this.segments.length; i++) {
+      const s = this.segments[i];
+      const vx = s.bx - s.ax;
+      const vz = s.bz - s.az;
+      const lenSq = vx * vx + vz * vz;
+      const t = lenSq > 0 ? Math.max(0.05, Math.min(0.95, ((x - s.ax) * vx + (z - s.az) * vz) / lenSq)) : 0.5;
+      const px = s.ax + vx * t;
+      const pz = s.az + vz * t;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestX = px;
+        bestZ = pz;
+        bestHeading = Math.atan2(vx, vz);
+      }
+    }
+    return { x: bestX, z: bestZ, heading: bestHeading };
   }
 }
