@@ -77,3 +77,29 @@ export function useOnlineStatus() {
 
   return isOnline;
 }
+
+export async function checkForPWAUpdate(): Promise<'updating' | 'latest' | 'offline' | 'unsupported'> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return 'unsupported';
+  }
+  if (!navigator.onLine) return 'offline';
+
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return 'unsupported';
+    await reg.update();
+
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      window.setTimeout(() => window.location.reload(), 200);
+      return 'updating';
+    }
+    if (reg.installing) {
+      return 'updating';
+    }
+    return 'latest';
+  } catch {
+    return 'offline';
+  }
+}
+

@@ -1,4 +1,6 @@
-import { X, Volume2, VolumeX } from 'lucide-react';
+import { useState } from 'react';
+import { X, Volume2, VolumeX, RefreshCw } from 'lucide-react';
+import { checkForPWAUpdate } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   GRAPHICS_PROFILES,
@@ -35,6 +37,30 @@ export function SettingsDrawer({
   onToggleMute,
   onTrimCache,
 }: SettingsDrawerProps) {
+  const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'latest' | 'updating' | 'offline' | 'unsupported'>('idle');
+
+  const handleCheckUpdate = async () => {
+    setUpdateState('checking');
+    const result = await checkForPWAUpdate();
+    setUpdateState(result);
+    if (result !== 'updating') {
+      window.setTimeout(() => setUpdateState('idle'), 3000);
+    }
+  };
+
+  const updateLabel =
+    updateState === 'checking'
+      ? 'Denetleniyor...'
+      : updateState === 'updating'
+        ? 'Yenileniyor...'
+        : updateState === 'latest'
+          ? 'Güncel'
+          : updateState === 'offline'
+            ? 'Çevrimdışı'
+            : updateState === 'unsupported'
+              ? 'Hazır'
+              : 'Denetle';
+
   const formatClock = (h: number) => {
     const hrs = Math.floor(h) % 24;
     const mins = Math.floor((h % 1) * 60);
@@ -173,6 +199,18 @@ export function SettingsDrawer({
             </button>
 
             <PWAInstallButton variant="settings" />
+
+            <button
+              onClick={() => void handleCheckUpdate()}
+              disabled={updateState === 'checking' || updateState === 'updating'}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-60 cursor-pointer"
+            >
+              <span>Güncellemeleri Denetle</span>
+              <span className="flex items-center gap-1.5 text-zinc-400">
+                <RefreshCw className={`w-3.5 h-3.5 ${updateState === 'checking' || updateState === 'updating' ? 'animate-spin text-red-400' : ''}`} />
+                {updateLabel}
+              </span>
+            </button>
           </section>
 
           {/* Real Measured Performance Metrics */}
