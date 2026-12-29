@@ -3,7 +3,7 @@ import { AABB2D, DistrictDef } from '../types';
 import { MaterialLibrary } from '../rendering/materials';
 import { getDistrictAt } from './districts';
 import { RoadNetwork } from './roadNetwork';
-import { coastZAt, groundHeightAt, roadDeckYAt, terrainColorAt } from './terrain';
+import { coastZAt, groundHeightAt, isInPortDeck, roadDeckYAt, terrainColorAt } from './terrain';
 import {
   CHUNK_SIZE,
   CURB_HEIGHT_ABOVE_ROAD,
@@ -798,52 +798,150 @@ function addSpecialDistrictLandmarks(
   colliders: AABB2D[],
   geometries: THREE.BufferGeometry[],
   centerX: number,
-  centerZ: number
+  centerZ: number,
+  bollardTransforms: Array<{ x: number; y: number; z: number }>
 ): void {
-  // 1. SW Harbor Piers, Boats & Yellow Gantry Cranes at (-2650, 2660)
+  // 1. SW Harbor Concrete Quay Seawall, Flush Piers, Deepwater Yachts, Gantry Cranes & Moored Cargo Ship
+  // Harbor deck spans x: [-3280..-2020], z: [1880..2680] at y = 0.48m. South road runs along z = 2600 (width 14m).
+  const harborCenterX = -2650;
+  const harborCenterZ = 2280;
+  if (Math.abs(harborCenterX - centerX) < CHUNK_SIZE * 1.8 && Math.abs(harborCenterZ - centerZ) < CHUNK_SIZE * 1.4) {
+    const quayY = 0.48;
+    const wallTop = quayY + 0.14;
+    const wallBot = WATER_LEVEL - 8.5;
+    const wallH = wallTop - wallBot;
+
+    // South seawall coping along z = 2680 (x: -3280..-2020), built in chunk-friendly segments
+    const wallSegsX = 6;
+    const segW = 1260 / wallSegsX;
+    for (let i = 0; i < wallSegsX; i++) {
+      const wx = -3280 + (i + 0.5) * segW;
+      const lx = wx - centerX;
+      const lz = 2680 - centerZ;
+      if (Math.abs(lx) > CHUNK_SIZE * 0.72 || Math.abs(lz) > CHUNK_SIZE * 0.72) continue;
+      const wall = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+      wall.position.set(lx, wallBot, lz);
+      wall.scale.set(segW + 1.5, wallH, 5.2);
+      group.add(wall);
+      const coping = new THREE.Mesh(sharedUnitBox, mats.sidewalkMat);
+      coping.position.set(lx, wallTop - 0.12, lz);
+      coping.scale.set(segW + 1.5, 0.24, 6.2);
+      group.add(coping);
+      const stripe = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
+      stripe.position.set(lx, wallTop + 0.13, lz + 2.55);
+      stripe.scale.set(segW + 1.2, 0.08, 0.7);
+      group.add(stripe);
+      // Safety bollards spaced along quay edge (skip right in front of pier gangways)
+      for (let b = -3; b <= 3; b++) {
+        const bwx = wx + b * 28;
+        if (Math.abs(bwx + 2650) < 8 || Math.abs(bwx + 2726) < 8 || Math.abs(bwx + 2574) < 8) continue;
+        bollardTransforms.push({
+          x: lx + b * 28,
+          y: wallTop + 0.06,
+          z: lz + 1.2,
+        });
+      }
+    }
+
+    // South seawall barriers leaving walkable openings at the 3 wooden pier entrances (-2726, -2650, -2574)
+    const southBarriers: Array<[number, number]> = [
+      [-3280, -2733],
+      [-2719, -2657],
+      [-2643, -2581],
+      [-2567, -2020],
+    ];
+    for (const [xStart, xEnd] of southBarriers) {
+      const midX = (xStart + xEnd) * 0.5;
+      if (Math.abs(midX - centerX) > CHUNK_SIZE * 0.85 || Math.abs(2680 - centerZ) > CHUNK_SIZE * 0.72) continue;
+      pushOBBCollider(colliders, midX, 2680 + 2.6, xEnd - xStart, 1.4, 0, wallTop + 1.6, 'barrier');
+    }
+
+    // East seawall coping along x = -2020 (z: 1880..2680), leaving openings around east highway bridges (z≈1920 & z≈2600)
+    const eastSpans: Array<[number, number]> = [
+      [1960, 2555],
+      [2635, 2682],
+    ];
+    for (const [zStart, zEnd] of eastSpans) {
+      const midZ = (zStart + zEnd) * 0.5;
+      const lenZ = zEnd - zStart;
+      const lx = -2020 - centerX;
+      const lz = midZ - centerZ;
+      if (Math.abs(lx) > CHUNK_SIZE * 0.72 || Math.abs(lz) > CHUNK_SIZE * 0.72) continue;
+      const wall = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+      wall.position.set(lx, wallBot, lz);
+      wall.scale.set(5.2, wallH, lenZ + 1.0);
+      group.add(wall);
+      const coping = new THREE.Mesh(sharedUnitBox, mats.sidewalkMat);
+      coping.position.set(lx, wallTop - 0.12, lz);
+      coping.scale.set(6.2, 0.24, lenZ + 1.0);
+      group.add(coping);
+      const stripe = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
+      stripe.position.set(lx + 2.55, wallTop + 0.13, lz);
+      stripe.scale.set(0.7, 0.08, lenZ);
+      group.add(stripe);
+      pushOBBCollider(colliders, -2020 + 2.6, midZ, 1.4, lenZ, 0, wallTop + 1.6, 'barrier');
+    }
+  }
+
+  // Harbor wooden piers, yachts, gantry cranes & deepwater cargo ship (all cleanly south of quay wall z = 2680!)
   const marinaLx = -2650 - centerX;
-  const marinaLz = 2660 - centerZ;
-  if (Math.abs(marinaLx) < CHUNK_SIZE * 0.7 && Math.abs(marinaLz) < CHUNK_SIZE * 0.7) {
-    const deckY = 0.6;
+  const marinaLz = 2680 - centerZ;
+  if (Math.abs(marinaLx) < CHUNK_SIZE * 0.75 && Math.abs(marinaLz) < CHUNK_SIZE * 0.75) {
+    const deckY = 0.62;
+    // Three timber piers starting flush at z = 2680 and extending south into deep harbor water (z = 2680..2810)
     for (let i = -1; i <= 1; i++) {
       const px = marinaLx + i * 76;
       const pier = new THREE.Mesh(sharedUnitBox, mats.woodDeckMat);
-      pier.position.set(px, deckY - 1.2, marinaLz + 42);
-      pier.scale.set(10, 1.5, 130);
+      pier.position.set(px, deckY - 0.55, marinaLz + 65);
+      pier.scale.set(10.5, 0.9, 130);
       group.add(pier);
 
-      // Moored yachts/boats beside each pier
+      // Concrete pier pilings descending cleanly into seabed
+      for (let p = 0; p < 4; p++) {
+        const pileZ = marinaLz + 22 + p * 34;
+        const pilingL = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+        pilingL.position.set(px - 4.2, WATER_LEVEL - 7.5, pileZ);
+        pilingL.scale.set(1.2, deckY - (WATER_LEVEL - 7.5), 1.2);
+        const pilingR = pilingL.clone();
+        pilingR.position.x = px + 4.2;
+        group.add(pilingL, pilingR);
+      }
+
+      // Moored yachts floating cleanly in open water beside each pier (z >= 2718, well clear of quay wall!)
       const boatHull = new THREE.Mesh(sharedUnitBox, mats.kerbWhiteMat);
-      boatHull.position.set(px + 14, WATER_LEVEL + 0.35, marinaLz + 30 + i * 18);
+      boatHull.position.set(px + 14, WATER_LEVEL + 0.15, marinaLz + 68 + i * 16);
       boatHull.scale.set(5.2, 2.2, 16);
       const boatCab = new THREE.Mesh(sharedUnitBox, mats.glassTowers[0]);
-      boatCab.position.set(px + 14, WATER_LEVEL + 2.4, marinaLz + 28 + i * 18);
+      boatCab.position.set(px + 14, WATER_LEVEL + 2.25, marinaLz + 66 + i * 16);
       boatCab.scale.set(3.8, 1.7, 7);
       group.add(boatHull, boatCab);
     }
 
-    // Two Port Gantry Cranes
-    for (const cxOff of [-130, 145]) {
+    // Two Yellow Port Gantry Cranes positioned strictly on the quay loading track (z = 2662, well clear of z = 2600 road!)
+    for (const cxOff of [-215, 165]) {
       const craneX = marinaLx + cxOff;
-      const craneZ = marinaLz - 40;
+      const craneZ = marinaLz - 18;
       const legL = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
-      legL.position.set(craneX - 8, deckY, craneZ);
+      legL.position.set(craneX - 8, deckY - 0.14, craneZ);
       legL.scale.set(2.2, 34, 2.2);
       const legR = legL.clone();
       legR.position.x = craneX + 8;
+      const crossbar = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
+      crossbar.position.set(craneX, deckY + 12, craneZ);
+      crossbar.scale.set(18.4, 1.8, 2.2);
       const boom = new THREE.Mesh(sharedUnitBox, mats.craneYellowMat);
-      boom.position.set(craneX, deckY + 26, craneZ + 12);
-      boom.scale.set(20, 2.4, 48);
-      group.add(legL, legR, boom);
+      boom.position.set(craneX, deckY + 26, craneZ + 22);
+      boom.scale.set(20, 2.4, 56);
+      group.add(legL, legR, crossbar, boom);
       const cwx = centerX + craneX;
       const cwz = centerZ + craneZ;
-      pushOBBCollider(colliders, cwx - 8, cwz, 2.5, 2.5, 0, deckY + 34, 'solid');
-      pushOBBCollider(colliders, cwx + 8, cwz, 2.5, 2.5, 0, deckY + 34, 'solid');
+      pushOBBCollider(colliders, cwx - 8, cwz, 2.6, 2.6, 0, deckY + 34, 'solid');
+      pushOBBCollider(colliders, cwx + 8, cwz, 2.6, 2.6, 0, deckY + 34, 'solid');
     }
 
-    // Moored cargo container ship alongside the west harbor berth
-    const shipX = marinaLx - 155;
-    const shipZ = marinaLz + 78;
+    // Moored cargo container ship floating in deep harbor berth cleanly south of quay wall (x = -2865, z = 2750)
+    const shipX = marinaLx - 215;
+    const shipZ = marinaLz + 70;
     const shipHull = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
     shipHull.position.set(shipX, WATER_LEVEL - 0.6, shipZ);
     shipHull.scale.set(20, 7.2, 108);
@@ -870,7 +968,7 @@ function addSpecialDistrictLandmarks(
 
     // Channel navigation buoys (red port / green starboard)
     for (let b = 0; b < 2; b++) {
-      const bz = marinaLz + 148 + b * 75;
+      const bz = marinaLz + 178 + b * 75;
       const bRed = new THREE.Mesh(sharedUnitBox, mats.kerbRedMat);
       bRed.position.set(marinaLx - 56, WATER_LEVEL - 0.1, bz);
       bRed.scale.set(1.8, 2.6, 1.8);
@@ -1180,6 +1278,7 @@ export function computeChunkBuildingLots(
       if (Math.hypot(wx + 950, wz - 1250) < 165) continue; // Stadium arena
       if (Math.hypot(wx - 3650, wz - 3180) < 52) continue; // Lighthouse islet
       if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // Twin-runway Airport clearzone
+      if (wx > -3295 && wx < -2005 && wz > 2565 && wz < 2845) continue; // SW Harbor quay, cranes, piers & berth clearzone
       if (Math.hypot(wx + 2650, wz - 2660) < 180) continue; // SW Harbor piers clearzone
       if (Math.hypot(wx, wz + 12) < 52) continue; // Spawn plaza + obelisk monument
       if (isNearCivicLandmark(wx, wz, 8)) continue; // Protect civic complexes
@@ -1247,8 +1346,8 @@ export function buildChunk(
 
   const district = getDistrictAt(center.x, center.z);
 
-  // 1. Continuous Terrain Patch (12 × 12 subdivisions for seamless chunk borders)
-  const segs = 12;
+  // 1. Continuous Terrain Patch (20 × 20 subdivisions for crisp coastlines, harbor edges & mountain roads)
+  const segs = 20;
   const terrainGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
@@ -1301,12 +1400,55 @@ export function buildChunk(
     district.zoneType === 'nightlife' ||
     district.zoneType === 'core';
 
+  // Precompute max perpendicular road clearance around every intersection node in this chunk
+  const nodeClearRadius = new Map<number, number>();
   for (const s of chunkRoads) {
-    // Sample every 32m along segment so rolling hills never poke through and roads stay continuous
-    const subSteps = Math.max(1, Math.ceil(s.length / 32));
+    const na = roads.nodes[s.a];
+    const nb = roads.nodes[s.b];
+    if (na.isIntersection) {
+      nodeClearRadius.set(s.a, Math.max(nodeClearRadius.get(s.a) ?? 0, s.width * 0.5 + 2.2));
+    }
+    if (nb.isIntersection) {
+      nodeClearRadius.set(s.b, Math.max(nodeClearRadius.get(s.b) ?? 0, s.width * 0.5 + 2.2));
+    }
+  }
+
+  // Flat intersection plaza pads so 4-way, diagonal, and highway junctions stitch seamlessly
+  const builtIntersectionIds = new Set<number>();
+  for (const s of chunkRoads) {
+    for (const nodeId of [s.a, s.b]) {
+      if (builtIntersectionIds.has(nodeId)) continue;
+      const node = roads.nodes[nodeId];
+      if (!node.isIntersection) continue;
+      if (
+        node.x < center.x - CHUNK_SIZE * 0.5 ||
+        node.x >= center.x + CHUNK_SIZE * 0.5 ||
+        node.z < center.z - CHUNK_SIZE * 0.5 ||
+        node.z >= center.z + CHUNK_SIZE * 0.5
+      ) {
+        continue;
+      }
+      builtIntersectionIds.add(nodeId);
+      const padR = nodeClearRadius.get(nodeId) ?? 10;
+      const padY = roadDeckYAt(node.x, node.z) + ROAD_CENTER_OFFSET + 0.022;
+      const padGeo = new THREE.CylinderGeometry(padR, padR, ROAD_SLAB_THICKNESS, 16);
+      geometries.push(padGeo);
+      const padMat = s.kind === 'highway' ? mats.asphaltHighway : s.kind === 'arterial' ? mats.asphaltArterial : mats.asphaltStreet;
+      const pad = new THREE.Mesh(padGeo, padMat);
+      pad.position.set(node.x - center.x, padY, node.z - center.z);
+      pad.receiveShadow = true;
+      group.add(pad);
+    }
+  }
+
+  for (const s of chunkRoads) {
+    // Sample every 24m along segment so rolling hills & bridges stay ultra smooth
+    const subSteps = Math.max(1, Math.ceil(s.length / 24));
     const dx = s.bx - s.ax;
     const dz = s.bz - s.az;
     const angle = Math.atan2(dx, dz);
+    const clearA = nodeClearRadius.get(s.a) ?? 0;
+    const clearB = nodeClearRadius.get(s.b) ?? 0;
 
     for (let k = 0; k < subSteps; k++) {
       const t0 = k / subSteps;
@@ -1314,12 +1456,12 @@ export function buildChunk(
       const mx = s.ax + dx * (t0 + t1) * 0.5;
       const mz = s.az + dz * (t0 + t1) * 0.5;
 
-      // Include slightly beyond chunk boundary to eliminate seams between streaming chunks
+      // Strict half-open chunk ownership prevents duplicate overlapping road meshes & z-fighting seams!
       if (
-        mx < center.x - CHUNK_SIZE * 0.62 ||
-        mx > center.x + CHUNK_SIZE * 0.62 ||
-        mz < center.z - CHUNK_SIZE * 0.62 ||
-        mz > center.z + CHUNK_SIZE * 0.62
+        mx < center.x - CHUNK_SIZE * 0.5 ||
+        mx >= center.x + CHUNK_SIZE * 0.5 ||
+        mz < center.z - CHUNK_SIZE * 0.5 ||
+        mz >= center.z + CHUNK_SIZE * 0.5
       ) {
         continue;
       }
@@ -1328,6 +1470,9 @@ export function buildChunk(
       const z0 = s.az + dz * t0;
       const x1 = s.ax + dx * t1;
       const z1 = s.az + dz * t1;
+      const distFromA = s.length * ((t0 + t1) * 0.5);
+      const distFromB = s.length - distFromA;
+      const nearIntersection = distFromA < clearA + 4.5 || distFromB < clearB + 4.5;
       const y0 = roadDeckYAt(x0, z0) + ROAD_CENTER_OFFSET;
       const y1 = roadDeckYAt(x1, z1) + ROAD_CENTER_OFFSET;
       // Tiny deterministic epsilon eliminates intersection/chunk seam z-fighting
@@ -1335,10 +1480,10 @@ export function buildChunk(
       const my = (y0 + y1) * 0.5 + zFightEps;
       const roadTopY = my + ROAD_SLAB_THICKNESS * 0.5;
       const swTopY = roadTopY + SIDEWALK_HEIGHT_ABOVE_ROAD;
-      const segLen = Math.hypot(x1 - x0, z1 - z0) + 2.6; // overlap eliminates intersection/chunk seams
+      const segLen = Math.hypot(x1 - x0, z1 - z0) + 1.6; // overlap stitches consecutive sub-segments cleanly
       const pitch = -Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
       const minGroundY = Math.min(groundHeightAt(x0, z0), groundHeightAt(mx, mz), groundHeightAt(x1, z1));
-      const isBridge = minGroundY < WATER_LEVEL + 0.35;
+      const isBridge = minGroundY < WATER_LEVEL + 0.85;
 
       const roadGeo = new THREE.BoxGeometry(s.width, ROAD_SLAB_THICKNESS, segLen);
       const uv = roadGeo.attributes.uv as THREE.BufferAttribute;
@@ -1450,11 +1595,11 @@ export function buildChunk(
         }
       }
 
-      // Sidewalk shoulders with proportional UV repeat & raised concrete curbstones on dry urban roads
-      if (!isBridge && (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal')) {
+      // Sidewalk shoulders & raised concrete curbstones pulled cleanly BACK from intersections
+      if (!isBridge && !nearIntersection && (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal')) {
         // Sidewalk sits crisply above road surface (+SIDEWALK_HEIGHT_ABOVE_ROAD), flanking asphalt outside lanes
         const swWidth = 3.4;
-        const swGeo = new THREE.BoxGeometry(swWidth, 0.34, segLen - 0.6);
+        const swGeo = new THREE.BoxGeometry(swWidth, 0.34, Math.max(2, segLen - 0.8));
         const swUv = swGeo.attributes.uv as THREE.BufferAttribute;
         const swRepeatZ = Math.max(1, segLen / 14);
         for (let u = 0; u < swUv.count; u++) {
@@ -1490,12 +1635,12 @@ export function buildChunk(
           curb.rotation.order = 'YXZ';
           curb.rotation.y = angle;
           curb.rotation.x = pitch;
-          curb.scale.set(0.38, 0.26, segLen - 0.6);
+          curb.scale.set(0.38, 0.26, Math.max(2, segLen - 0.8));
           group.add(curb);
         }
 
-        // Raised central concrete boulevard median on wide 4-lane urban/coastal arterials
-        if ((s.kind === 'arterial' || s.kind === 'coastal') && s.width >= 16 && segLen > 28 && k > 0 && k < subSteps - 1) {
+        // Raised central concrete boulevard median on wide 4-lane urban/coastal arterials (never crossing intersections!)
+        if ((s.kind === 'arterial' || s.kind === 'coastal') && s.width >= 16 && segLen > 20 && k > 0 && k < subSteps - 1) {
           const medLen = segLen * 0.72;
           const med = new THREE.Mesh(sharedUnitBox, mats.medianMat);
           med.position.set(mx - center.x, roadTopY - 0.02, mz - center.z);
@@ -1516,20 +1661,20 @@ export function buildChunk(
           }
         }
 
-        // Collect streetlamp placements along sidewalks
+        // Collect streetlamp placements cleanly grounded on swTopY
         const perpX = Math.cos(angle);
         const perpZ = -Math.sin(angle);
         const lampOff = s.width * 0.5 + 1.65;
         if (k % 2 === 0 && rng() > 0.15) {
           lampTransforms.push({
             x: mx + perpX * lampOff - center.x,
-            y: my + 0.05,
+            y: swTopY,
             z: mz + perpZ * lampOff - center.z,
             rotY: angle + Math.PI,
           });
           lampTransforms.push({
             x: mx - perpX * lampOff - center.x,
-            y: my + 0.05,
+            y: swTopY,
             z: mz - perpZ * lampOff - center.z,
             rotY: angle,
           });
@@ -1541,7 +1686,7 @@ export function buildChunk(
           for (const side of [-1, 1]) {
             palmTransforms.push({
               x: mx + perpX * palmOff * side - center.x,
-              y: my - 0.02,
+              y: swTopY - 0.04,
               z: mz + perpZ * palmOff * side - center.z,
               scale: 0.85 + rng() * 0.42,
               rotY: rng() * Math.PI * 2,
@@ -1560,15 +1705,15 @@ export function buildChunk(
 
           // Fire hydrants & trash bins near corners
           if (rng() > 0.42) {
-            const hx = mx + perpX * (s.width * 0.5 + 0.85) * -propSide + fx * 12 - center.x;
-            const hz = mz + perpZ * (s.width * 0.5 + 0.85) * -propSide + fz * 12 - center.z;
-            hydrantTransforms.push({ x: hx, y: my + 0.03, z: hz });
+            const hx = mx + perpX * (s.width * 0.5 + 0.85) * -propSide + fx * 10 - center.x;
+            const hz = mz + perpZ * (s.width * 0.5 + 0.85) * -propSide + fz * 10 - center.z;
+            hydrantTransforms.push({ x: hx, y: swTopY, z: hz });
           }
           if (rng() > 0.36) {
             trashBinTransforms.push({
-              x: mx + perpX * (s.width * 0.5 + 1.05) * propSide - fx * 11 - center.x,
-              y: my + 0.03,
-              z: mz + perpZ * (s.width * 0.5 + 1.05) * propSide - fz * 11 - center.z,
+              x: mx + perpX * (s.width * 0.5 + 1.05) * propSide - fx * 9 - center.x,
+              y: swTopY,
+              z: mz + perpZ * (s.width * 0.5 + 1.05) * propSide - fz * 9 - center.z,
             });
           }
 
@@ -1584,7 +1729,7 @@ export function buildChunk(
           ) {
             atmTransforms.push({
               x: mx + perpX * (s.width * 0.5 + 2.65) * -propSide + fx * 5 - center.x,
-              y: my + 0.03,
+              y: swTopY,
               z: mz + perpZ * (s.width * 0.5 + 2.65) * -propSide + fz * 5 - center.z,
               rotY: angle + (propSide > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
             });
@@ -1595,7 +1740,7 @@ export function buildChunk(
             if (rng() > 0.4) {
               planterTransforms.push({
                 x: mx + perpX * propOff * propSide + fx * 8 - center.x,
-                y: my + 0.03,
+                y: swTopY,
                 z: mz + perpZ * propOff * propSide + fz * 8 - center.z,
                 rotY: angle,
                 tint: rng(),
@@ -1603,27 +1748,27 @@ export function buildChunk(
             }
             if (rng() > 0.58) {
               benchTransforms.push({
-                x: mx + perpX * (s.width * 0.5 + 2.15) * -propSide - fx * 9 - center.x,
-                y: my + 0.03,
-                z: mz + perpZ * (s.width * 0.5 + 2.15) * -propSide - fz * 9 - center.z,
+                x: mx + perpX * (s.width * 0.5 + 2.15) * -propSide - fx * 8 - center.x,
+                y: swTopY,
+                z: mz + perpZ * (s.width * 0.5 + 2.15) * -propSide - fz * 8 - center.z,
                 rotY: angle + (propSide > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
               });
             }
             // Speed limit sign (50 km/s urban)
-            if (k === 0 && rng() > 0.55) {
+            if (k === 1 && rng() > 0.55) {
               speedSignTransforms.push({
-                x: mx + perpX * (s.width * 0.5 + 1.0) * propSide + fx * 15 - center.x,
-                y: my + 0.03,
-                z: mz + perpZ * (s.width * 0.5 + 1.0) * propSide + fz * 15 - center.z,
+                x: mx + perpX * (s.width * 0.5 + 1.0) * propSide + fx * 8 - center.x,
+                y: swTopY,
+                z: mz + perpZ * (s.width * 0.5 + 1.0) * propSide + fz * 8 - center.z,
                 rotY: angle,
                 fast: false,
               });
             }
             // Bus stop shelters occasionally along arterial & coastal roads
-            if (k === 1 && rng() > 0.58) {
+            if (k === 2 && rng() > 0.58) {
               busStopTransforms.push({
                 x: mx + perpX * (s.width * 0.5 + 2.55) * propSide - center.x,
-                y: my + 0.03,
+                y: swTopY,
                 z: mz + perpZ * (s.width * 0.5 + 2.55) * propSide - center.z,
                 rotY: angle + (propSide > 0 ? Math.PI : 0),
               });
@@ -1639,9 +1784,9 @@ export function buildChunk(
             ) {
               const cafeColors = [0xb91c1c, 0xf8fafc, 0x0f766e, 0xd97706];
               cafeTableTransforms.push({
-                x: mx + perpX * (s.width * 0.5 + 2.65) * -propSide + fx * 12 - center.x,
-                y: my + 0.04,
-                z: mz + perpZ * (s.width * 0.5 + 2.65) * -propSide + fz * 12 - center.z,
+                x: mx + perpX * (s.width * 0.5 + 2.65) * -propSide + fx * 8 - center.x,
+                y: swTopY,
+                z: mz + perpZ * (s.width * 0.5 + 2.65) * -propSide + fz * 8 - center.z,
                 rotY: rng() * Math.PI * 2,
                 color: cafeColors[Math.floor(rng() * cafeColors.length)],
               });
@@ -1653,7 +1798,7 @@ export function buildChunk(
             ) {
               hedgeTransforms.push({
                 x: mx + perpX * (s.width * 0.5 + 2.85) * propSide - fx * 6 - center.x,
-                y: my + 0.04,
+                y: swTopY,
                 z: mz + perpZ * (s.width * 0.5 + 2.85) * propSide - fz * 6 - center.z,
                 rotY: angle,
                 scaleZ: 1.0,
@@ -1665,16 +1810,16 @@ export function buildChunk(
               rng() > 0.65
             ) {
               barrierTransforms.push({
-                x: mx + perpX * (s.width * 0.5 + 1.05) * propSide + fx * 10 - center.x,
-                y: my + 0.04,
-                z: mz + perpZ * (s.width * 0.5 + 1.05) * propSide + fz * 10 - center.z,
+                x: mx + perpX * (s.width * 0.5 + 1.05) * propSide + fx * 8 - center.x,
+                y: swTopY,
+                z: mz + perpZ * (s.width * 0.5 + 1.05) * propSide + fz * 8 - center.z,
                 rotY: angle,
               });
             }
           }
         }
 
-        // Parked cars on curbs in urban/residential areas
+        // Parked cars on curbs cleanly flush with roadTopY
         if (
           (s.kind === 'street' || s.kind === 'arterial') &&
           district.buildingDensity > 0.45 &&
@@ -1685,33 +1830,32 @@ export function buildChunk(
           const carColors = [0x2a2f38, 0x7a2121, 0x3b4858, 0x8f969e, 0x5c5347, 0x1d2633, 0xb8860b, 0x1f4e4a];
           parkedTransforms.push({
             x: mx + perpX * carOff * side - center.x,
-            y: my + 0.08,
+            y: roadTopY + 0.02,
             z: mz + perpZ * carOff * side - center.z,
             rotY: angle,
             color: carColors[Math.floor(rng() * carColors.length)],
           });
         }
 
-        // Zebra crosswalk, corner bollards & cycling overhead traffic light near arterial intersections
-        if (s.kind === 'arterial' && k === 0 && segLen > 24) {
-          const cwOff = Math.min(11, segLen * 0.36);
+        // Zebra crosswalk, corner bollards & cycling overhead traffic light cleanly above roadTopY (zero z-fight!)
+        if (s.kind === 'arterial' && k === 1 && segLen > 18) {
           const fx = Math.sin(angle);
           const fz = Math.cos(angle);
-          const cwx = x0 + fx * cwOff - center.x;
-          const cwz = z0 + fz * cwOff - center.z;
-          const cwGeo = new THREE.PlaneGeometry(s.width - 1.2, 4.4);
+          const cwx = mx - center.x;
+          const cwz = mz - center.z;
+          const cwGeo = new THREE.PlaneGeometry(s.width - 1.4, 4.4);
           cwGeo.rotateX(-Math.PI / 2);
           geometries.push(cwGeo);
           const cw = new THREE.Mesh(cwGeo, mats.crosswalkMat);
-          cw.position.set(cwx, my + 0.14, cwz);
+          cw.position.set(cwx, roadTopY + 0.028, cwz);
           cw.rotation.y = angle;
           group.add(cw);
 
           // Crisp painted white stop bar right behind crosswalk
           const stopBar = new THREE.Mesh(sharedUnitBox, mats.stopLineMat);
-          stopBar.position.set(cwx + fx * 3.1, my + 0.11, cwz + fz * 3.1);
+          stopBar.position.set(cwx + fx * 3.1, roadTopY + 0.015, cwz + fz * 3.1);
           stopBar.rotation.y = angle;
-          stopBar.scale.set(s.width - 1.4, 0.03, 0.65);
+          stopBar.scale.set(s.width - 1.4, 0.025, 0.65);
           group.add(stopBar);
 
           // Corner pedestrian bollards flanking crosswalk
@@ -1719,7 +1863,7 @@ export function buildChunk(
             for (const bOff of [-1.8, 0, 1.8]) {
               bollardTransforms.push({
                 x: cwx + perpX * (s.width * 0.5 + 0.65) * side + fx * bOff,
-                y: my + 0.03,
+                y: swTopY,
                 z: cwz + perpZ * (s.width * 0.5 + 0.65) * side + fz * bOff,
               });
             }
@@ -1741,42 +1885,44 @@ export function buildChunk(
         }
       }
 
-      // Highway steel guardrails & occasional iconic UNDERCITY billboards
+      // Highway steel guardrails & occasional iconic UNDERCITY billboards (pulled back from intersections!)
       if (s.kind === 'highway') {
         const perpX = Math.cos(angle);
         const perpZ = -Math.sin(angle);
         const railOff = s.width * 0.5 + 0.35;
-        const railGeo = new THREE.BoxGeometry(0.28, 0.9, segLen - 1.0);
-        geometries.push(railGeo);
-        for (const side of [-1, 1]) {
-          const rail = new THREE.Mesh(railGeo, mats.guardrailMat);
-          rail.position.set(mx + perpX * railOff * side - center.x, my + 0.48, mz + perpZ * railOff * side - center.z);
-          rail.rotation.order = 'YXZ';
-          rail.rotation.y = angle;
-          rail.rotation.x = pitch;
-          group.add(rail);
-          // Exact oriented guardrail collider matching steel rail
-          pushOBBCollider(
-            colliders,
-            mx + perpX * railOff * side,
-            mz + perpZ * railOff * side,
-            0.42,
-            segLen - 1.0,
-            angle,
-            roadTopY + 1.2,
-            'barrier'
-          );
+        if (!nearIntersection) {
+          const railGeo = new THREE.BoxGeometry(0.28, 0.9, Math.max(2, segLen - 1.0));
+          geometries.push(railGeo);
+          for (const side of [-1, 1]) {
+            const rail = new THREE.Mesh(railGeo, mats.guardrailMat);
+            rail.position.set(mx + perpX * railOff * side - center.x, roadTopY + 0.42, mz + perpZ * railOff * side - center.z);
+            rail.rotation.order = 'YXZ';
+            rail.rotation.y = angle;
+            rail.rotation.x = pitch;
+            group.add(rail);
+            // Exact oriented guardrail collider matching steel rail
+            pushOBBCollider(
+              colliders,
+              mx + perpX * railOff * side,
+              mz + perpZ * railOff * side,
+              0.42,
+              Math.max(2, segLen - 1.0),
+              angle,
+              roadTopY + 1.2,
+              'barrier'
+            );
+          }
         }
-        // Central concrete highway median barrier divider (solid!)
-        if (s.width >= 20) {
+        // Central concrete highway median barrier divider (pulled back from intersections & ends!)
+        if (s.width >= 20 && !nearIntersection && k > 0 && k < subSteps - 1) {
           const hMed = new THREE.Mesh(sharedUnitBox, mats.medianMat);
           hMed.position.set(mx - center.x, roadTopY - 0.02, mz - center.z);
           hMed.rotation.order = 'YXZ';
           hMed.rotation.y = angle;
           hMed.rotation.x = pitch;
-          hMed.scale.set(0.68, 0.92, segLen - 0.8);
+          hMed.scale.set(0.68, 0.92, Math.max(2, segLen - 0.8));
           group.add(hMed);
-          pushOBBCollider(colliders, mx, mz, 0.78, segLen - 0.8, angle, roadTopY + 1.05, 'barrier');
+          pushOBBCollider(colliders, mx, mz, 0.78, Math.max(2, segLen - 0.8), angle, roadTopY + 1.05, 'barrier');
         }
         if (k === 0 && rng() > 0.45) {
           const side = rng() > 0.5 ? 1 : -1;
@@ -1809,10 +1955,10 @@ export function buildChunk(
             center.z
           );
         }
-        if (k === 1 && rng() > 0.62) {
+        if (k === 1 && !nearIntersection && rng() > 0.62) {
           speedSignTransforms.push({
             x: mx + perpX * (s.width * 0.5 + 1.4) - center.x,
-            y: my + 0.03,
+            y: roadTopY + 0.04,
             z: mz + perpZ * (s.width * 0.5 + 1.4) - center.z,
             rotY: angle,
             fast: true,
@@ -1862,7 +2008,7 @@ export function buildChunk(
 
   // 3. Special Landmarks & Realistic Civic Infrastructure (Hospital, Police, Fire, Gas Stations, Mall, Supermarket, Parking Garage, Construction Site, Cafe, Dealership)
   addAirportLandmarks(group, mats, colliders, center.x, center.z);
-  addSpecialDistrictLandmarks(group, mats, colliders, geometries, center.x, center.z);
+  addSpecialDistrictLandmarks(group, mats, colliders, geometries, center.x, center.z, bollardTransforms);
   addCivicLandmarksToChunk(group, mats, colliders, center.x, center.z);
 
   // 4. Deterministic Buildings — exact rotated OBB colliders matching real footprints!
@@ -1917,6 +2063,7 @@ export function buildChunk(
     const wy = groundHeightAt(wx, wz);
     if (wy < WATER_LEVEL + 0.9 || wy > 74) continue;
     if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // twin-runway airport
+    if (isInPortDeck(wx, wz)) continue; // keep harbor concrete deck clear of random trees
     if (Math.hypot((wx - 3750) * 0.9, wz + 380) < 700) continue; // raceway tarmac
     if (isNearCivicLandmark(wx, wz, 2)) continue; // civic complexes
     if (roads.isPointOnRoad(wx, wz, 5.5)) continue;
@@ -1965,7 +2112,8 @@ export function buildChunk(
       const wz = center.z + lz;
       const wy = groundHeightAt(wx, wz);
       if (wy < WATER_LEVEL + 0.35) continue;
-      if (roads.isPointOnRoad(wx, wz, 10)) continue;
+      if (wx > -3310 && wx < -1990 && wz > 2550 && wz < 2860) continue; // keep harbor quay track, cranes & piers clear
+      if (roads.isPointOnRoad(wx, wz, 13)) continue;
       let hitBld = false;
       for (let c = 0; c < colliders.length; c++) {
         const box = colliders[c];
@@ -1987,17 +2135,8 @@ export function buildChunk(
           color: cPalette[Math.floor(rng() * cPalette.length)],
         });
       }
-      // Solid shipping container collider (matches 2.5 x 11.8m rotated footprint)
-      const cRot90 = Math.abs(Math.sin(rotY)) > 0.7;
-      const cHw = cRot90 ? 5.9 : 1.25;
-      const cHd = cRot90 ? 1.25 : 5.9;
-      colliders.push({
-        minX: wx - cHw,
-        maxX: wx + cHw,
-        minZ: wz - cHd,
-        maxZ: wz + cHd,
-        maxY: wy + stacks * 2.62 + 0.2,
-      });
+      // Solid oriented shipping container collider matching exact 2.5 x 11.8m footprint
+      pushOBBCollider(colliders, wx, wz, 2.5, 11.8, rotY, wy + stacks * 2.62 + 0.2, 'solid');
     }
   }
 

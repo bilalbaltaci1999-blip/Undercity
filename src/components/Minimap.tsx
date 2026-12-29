@@ -2,7 +2,13 @@ import { useEffect, useRef } from 'react';
 import { HudSnapshot } from '../game/types';
 import { INTERACTABLE_POIS } from '../game/world/districts';
 import { PROPERTIES, SHOPS } from '../game/systems/economy';
-import { CityMapAtlas, drawCivicLandmarkFootprint, drawRoadSegmentCased } from '../game/world/mapRenderer';
+import {
+  CityMapAtlas,
+  drawCivicLandmarkFootprint,
+  drawRoadSegmentCased,
+  drawSpecialLandmarksVector,
+  sortRoadsByTier,
+} from '../game/world/mapRenderer';
 import { RoadNetwork } from '../game/world/roadNetwork';
 import { BuildingLot, computeChunkBuildingLots } from '../game/world/chunkBuilder';
 import { CIVIC_LANDMARKS } from '../game/world/civicProps';
@@ -138,6 +144,14 @@ export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(bgCanvasRef.current, 0, 0, size, size);
 
+    // 1a. Shared special landmarks (SW Harbor quay/piers/cranes/ship, airport apron, stadium oval, raceway grandstand, lake pier)
+    drawSpecialLandmarksVector(
+      ctx,
+      (wx) => half + (wx - hud.x) * scale,
+      (wz) => half + (wz - hud.z) * scale,
+      scale
+    );
+
     // 1b. Subtle crisp architectural city block vector building footprints (zero bitmap blur!)
     const { cx: pCx, cz: pCz } = worldToChunk(hud.x, hud.z);
     const cRad = Math.max(1, Math.ceil(viewRange / 500));
@@ -210,8 +224,9 @@ export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
         }
       }
     }
-    for (let i = 0; i < nearbySegs.length; i++) {
-      const s = nearbySegs[i];
+    const orderedSegs = sortRoadsByTier(nearbySegs);
+    for (let i = 0; i < orderedSegs.length; i++) {
+      const s = orderedSegs[i];
       drawRoadSegmentCased(
         ctx,
         s,
@@ -223,8 +238,8 @@ export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
         'casing'
       );
     }
-    for (let i = 0; i < nearbySegs.length; i++) {
-      const s = nearbySegs[i];
+    for (let i = 0; i < orderedSegs.length; i++) {
+      const s = orderedSegs[i];
       drawRoadSegmentCased(
         ctx,
         s,
@@ -236,8 +251,8 @@ export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
         'fill'
       );
     }
-    for (let i = 0; i < nearbySegs.length; i++) {
-      const s = nearbySegs[i];
+    for (let i = 0; i < orderedSegs.length; i++) {
+      const s = orderedSegs[i];
       if (s.kind !== 'highway' && s.kind !== 'runway') continue;
       drawRoadSegmentCased(
         ctx,

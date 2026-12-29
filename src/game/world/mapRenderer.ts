@@ -19,6 +19,119 @@ export const MAP_BUILDINGS_SIZE = 768;
 
 export const MAP_OCEAN_DEEP = '#0a3352';
 
+const ROAD_TIER_ORDER: Record<RoadSegment['kind'], number> = {
+  street: 0,
+  mountain: 1,
+  coastal: 2,
+  arterial: 3,
+  highway: 4,
+  race: 5,
+  runway: 6,
+};
+
+/** Sort roads so major highways, bridges, raceway, and runways always draw cleanly on top of minor streets */
+export function sortRoadsByTier(segs: RoadSegment[]): RoadSegment[] {
+  return segs.slice().sort((a, b) => ROAD_TIER_ORDER[a.kind] - ROAD_TIER_ORDER[b.kind]);
+}
+
+/** Shared vector landmark layer (harbor quay/piers/cranes/ship, airport apron, stadium, raceway, lake pier) */
+export function drawSpecialLandmarksVector(
+  ctx: CanvasRenderingContext2D,
+  toPx: (wx: number) => number,
+  toPy: (wz: number) => number,
+  pxPerM: number
+): void {
+  // 1. Airport concrete apron, terminal concourse, hangar & runway threshold bars
+  ctx.fillStyle = '#9ca3af';
+  ctx.fillRect(toPx(-4520), toPy(-640), 1860 * pxPerM, 240 * pxPerM);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(toPx(-3420), toPy(-600), 180 * pxPerM, 62 * pxPerM);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(toPx(-3500), toPy(-600), 70 * pxPerM, 62 * pxPerM);
+  ctx.fillStyle = '#f8fafc';
+  for (const rz of [-720, -320]) {
+    for (const rx of [-4490, -2670]) {
+      ctx.fillRect(toPx(rx - 14), toPy(rz - 18), Math.max(1.5, 28 * pxPerM), Math.max(2, 36 * pxPerM));
+    }
+  }
+
+  // 2. SW Harbor concrete quay deck (-3280..-2020, 1880..2680), seawall hazard line, container rows, flush piers, cranes & ship
+  ctx.fillStyle = '#8b929a';
+  ctx.fillRect(toPx(-3280), toPy(1880), 1260 * pxPerM, 800 * pxPerM);
+  // Crisp quay seawall edges (south z=2680, east x=-2020)
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = Math.max(0.8, 3.5 * pxPerM);
+  ctx.beginPath();
+  ctx.moveTo(toPx(-3280), toPy(2680));
+  ctx.lineTo(toPx(-2020), toPy(2680));
+  ctx.lineTo(toPx(-2020), toPy(1880));
+  ctx.stroke();
+
+  const cColors = ['#b91c1c', '#1d4ed8', '#d97706', '#0f766e', '#e5e7eb'];
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 7; col++) {
+      ctx.fillStyle = cColors[(row * 3 + col) % cColors.length];
+      ctx.fillRect(
+        toPx(-3160 + col * 135),
+        toPy(2010 + row * 120),
+        Math.max(2, 75 * pxPerM),
+        Math.max(1.2, 22 * pxPerM)
+      );
+    }
+  }
+  // Yellow quay gantry cranes at z = 2662 (matching 3D chunkBuilder exact coordinates)
+  ctx.fillStyle = '#facc15';
+  for (const cxOff of [-215, 165]) {
+    ctx.fillRect(toPx(-2650 + cxOff - 10), toPy(2656), Math.max(1.6, 20 * pxPerM), Math.max(3, 56 * pxPerM));
+  }
+  // Three timber piers flush from z = 2680 south to z = 2810
+  ctx.fillStyle = '#92400e';
+  for (let i = -1; i <= 1; i++) {
+    ctx.fillRect(toPx(-2650 + i * 76 - 5.25), toPy(2680), Math.max(1.5, 10.5 * pxPerM), Math.max(4, 130 * pxPerM));
+  }
+  // Moored cargo container ship centered at (-2865, 2750), 20m × 108m
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(toPx(-2875), toPy(2696), Math.max(2.2, 20 * pxPerM), Math.max(5, 108 * pxPerM));
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(toPx(-2873), toPy(2720), Math.max(1.6, 16 * pxPerM), Math.max(3, 54 * pxPerM));
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(toPx(-2873.5), toPy(2706), Math.max(1.6, 17 * pxPerM), Math.max(1.6, 14 * pxPerM));
+
+  // 3. Raceway infield grandstand & red/white pit strip
+  ctx.fillStyle = '#d1d5db';
+  ctx.fillRect(toPx(3650), toPy(-110), Math.max(4, 210 * pxPerM), Math.max(2, 48 * pxPerM));
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(toPx(3740), toPy(-50), Math.max(3, 45 * pxPerM), Math.max(1.5, 16 * pxPerM));
+
+  // 4. UNDERCITY Stadium oval & lush pitch
+  ctx.save();
+  ctx.translate(toPx(-950), toPy(1250));
+  ctx.fillStyle = '#b4bcc4';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, Math.max(6, 110 * pxPerM), Math.max(8, 134 * pxPerM), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#2d7a42';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, Math.max(4, 52 * pxPerM), Math.max(5, 72 * pxPerM), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 5. Crater Lake wooden viewing pier & SE coastal lighthouse beacon
+  ctx.fillStyle = '#a16207';
+  ctx.fillRect(toPx(-4.5), toPy(-2965), Math.max(1.6, 9 * pxPerM), Math.max(4, 68 * pxPerM));
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(toPx(3650), toPy(3180), Math.max(2.2, 22 * pxPerM), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.arc(toPx(3650), toPy(3180), Math.max(1.1, 10 * pxPerM), 0, Math.PI * 2);
+  ctx.fill();
+}
+
 export const CIVIC_LANDMARK_META: Record<
   CivicLandmarkSpec['kind'],
   { label: string; desc: string; color: string }
@@ -327,79 +440,8 @@ export class CityMapAtlas {
     const toPy = (wz: number) => ((wz + WORLD_HALF) / WORLD_SIZE) * size;
     const pxPerM = size / WORLD_SIZE;
 
-    // 1. Airport concrete apron, terminal concourse, hangar & runway threshold bars
-    ctx.fillStyle = '#9ca3af';
-    ctx.fillRect(toPx(-4520), toPy(-640), 1860 * pxPerM, 240 * pxPerM);
-    ctx.fillStyle = '#64748b';
-    ctx.fillRect(toPx(-3420), toPy(-600), 180 * pxPerM, 62 * pxPerM);
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(toPx(-3500), toPy(-600), 70 * pxPerM, 62 * pxPerM);
-    // Crisp white threshold zebra stripes on twin runways
-    ctx.fillStyle = '#f8fafc';
-    for (const rz of [-720, -320]) {
-      for (const rx of [-4490, -2670]) {
-        ctx.fillRect(toPx(rx - 14), toPy(rz - 18), Math.max(1.5, 28 * pxPerM), Math.max(2, 36 * pxPerM));
-      }
-    }
-
-    // 2. Port concrete container yards, shipping containers, piers & moored cargo ship (SW LİMAN)
-    ctx.fillStyle = '#8b929a';
-    ctx.fillRect(toPx(-3260), toPy(1920), 1210 * pxPerM, 720 * pxPerM);
-    const cColors = ['#b91c1c', '#1d4ed8', '#d97706', '#0f766e', '#e5e7eb'];
-    for (let row = 0; row < 4; row++) {
-      for (let col = 0; col < 7; col++) {
-        ctx.fillStyle = cColors[(row * 3 + col) % cColors.length];
-        ctx.fillRect(
-          toPx(-3160 + col * 135),
-          toPy(2060 + row * 120),
-          Math.max(2, 75 * pxPerM),
-          Math.max(1.2, 22 * pxPerM)
-        );
-      }
-    }
-    // Harbor piers & moored cargo container ship
-    ctx.fillStyle = '#92400e';
-    for (let i = -1; i <= 1; i++) {
-      ctx.fillRect(toPx(-2650 + i * 76 - 5), toPy(2635), Math.max(1.4, 10 * pxPerM), Math.max(4, 130 * pxPerM));
-    }
-    ctx.fillStyle = '#1f2937';
-    ctx.fillRect(toPx(-2815), toPy(2684), Math.max(2.2, 20 * pxPerM), Math.max(5, 108 * pxPerM));
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(toPx(-2813), toPy(2705), Math.max(1.6, 16 * pxPerM), Math.max(3, 54 * pxPerM));
-
-    // 3. Raceway infield grandstand & red/white pit strip
-    ctx.fillStyle = '#d1d5db';
-    ctx.fillRect(toPx(3650), toPy(-110), Math.max(4, 210 * pxPerM), Math.max(2, 48 * pxPerM));
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(toPx(3740), toPy(-50), Math.max(3, 45 * pxPerM), Math.max(1.5, 16 * pxPerM));
-
-    // 4. UNDERCITY Stadium oval & lush pitch inside Downtown
-    ctx.save();
-    ctx.translate(toPx(-950), toPy(1250));
-    ctx.fillStyle = '#b4bcc4';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, Math.max(6, 110 * pxPerM), Math.max(8, 134 * pxPerM), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#2d7a42';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, Math.max(4, 52 * pxPerM), Math.max(5, 72 * pxPerM), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // 4b. Crater Lake wooden viewing pier & SE coastal lighthouse beacon
-    ctx.fillStyle = '#a16207';
-    ctx.fillRect(toPx(-4.5), toPy(-2965), Math.max(1.6, 9 * pxPerM), Math.max(4, 68 * pxPerM));
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(toPx(3650), toPy(3180), Math.max(2.2, 22 * pxPerM), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.arc(toPx(3650), toPy(3180), Math.max(1.1, 10 * pxPerM), 0, Math.PI * 2);
-    ctx.fill();
+    // 1–4. Shared airport, harbor quay/piers/cranes/ship, raceway, stadium, lake pier & lighthouse footprints
+    drawSpecialLandmarksVector(ctx, toPx, toPy, pxPerM);
 
     // 5. Real deterministic 3D building footprints with strong aerial shadow relief
     let count = 0;

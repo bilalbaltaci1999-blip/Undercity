@@ -24,7 +24,7 @@ export const OPENING_STORY_BEATS: StoryBeat[] = [
     role: 'narrator',
     emotion: 'calm',
     text: 'UNDERCITY. Liman ışıklarıyla gökdelen gölgeleri arasında, kuralların değil sokakların konuştuğu bir şehir.',
-    durationMs: 6500,
+    durationMs: 8200,
   },
   {
     title: 'Bölüm 2 · Yeni Bir Başlangıç',
@@ -32,7 +32,7 @@ export const OPENING_STORY_BEATS: StoryBeat[] = [
     role: 'kerem',
     emotion: 'serious',
     text: 'Geçmişi geride bırakmaya hazırsan anahtarlar merkezde seni bekliyor. Gaza bas, görevleri al ve bu şehirde adını duyur.',
-    durationMs: 6900,
+    durationMs: 8800,
   },
   {
     title: 'Bölüm 3 · Dikkatli Ol',
@@ -40,7 +40,7 @@ export const OPENING_STORY_BEATS: StoryBeat[] = [
     role: 'selin',
     emotion: 'serious',
     text: 'Polis devriyeleri her köşe başında. Aracına iyi bak, kazalardan kaçın ve sıkışırsan güvenli evine çekil.',
-    durationMs: 6400,
+    durationMs: 8200,
   },
 ];
 
@@ -111,7 +111,7 @@ interface CacheNode {
 
 const MAX_CLIENT_CACHE_ENTRIES = 40;
 const MAX_CLIENT_CACHE_BYTES = 18 * 1024 * 1024;
-const TTS_FETCH_TIMEOUT_MS = 8500;
+const TTS_FETCH_TIMEOUT_MS = 16_000;
 
 export function normalizeTurkishSpeechText(input: string): string {
   return input
@@ -128,9 +128,27 @@ export function normalizeTurkishSpeechText(input: string): string {
 
 export function estimateTurkishDurationMs(text: string, rate = 1.0): number {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
-  const punctuationPauses = (text.match(/[.!?…]/g) || []).length * 320 + (text.match(/[,;:]/g) || []).length * 160;
-  const baseMs = Math.max(1200, (words / Math.max(0.65, rate)) * 410 + punctuationPauses + 350);
-  return Math.min(14_000, Math.round(baseMs));
+  const punctuationPauses = (text.match(/[.!?…]/g) || []).length * 420 + (text.match(/[,;:]/g) || []).length * 200;
+  const baseMs = Math.max(1500, (words / Math.max(0.65, rate)) * 470 + punctuationPauses + 550);
+  return Math.min(45_000, Math.round(baseMs));
+}
+
+/** Splits longer narrations into natural Turkish sentences so browser TTS never hits Chromium's ~15s cutoff. */
+function splitSpeechSentences(text: string): string[] {
+  const normalized = normalizeTurkishSpeechText(text);
+  const parts = normalized.match(/[^.!?…]+[.!?…]*|.+$/g);
+  if (!parts) return normalized ? [normalized] : [];
+  const merged: string[] = [];
+  for (const raw of parts) {
+    const chunk = raw.trim();
+    if (!chunk) continue;
+    if (merged.length > 0 && merged[merged.length - 1].length + chunk.length + 1 <= 115) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${chunk}`;
+    } else {
+      merged.push(chunk);
+    }
+  }
+  return merged;
 }
 
 export class VoiceoverSystem {
@@ -684,10 +702,18 @@ export class VoiceoverSystem {
       };
       source.start(0);
 
-      // Safety completion timer in case AudioContext suspends silently on mobile
-      this.fallbackTimer = window.setTimeout(() => {
-        if (token === this.activeToken) this.finishActive(true);
-      }, durationMs + 1800);
+      // Safety completion timer in case AudioContext suspends silently on mobile; never cuts off while paused or playing
+      const scheduleSafety = (delayMs: number) => {
+        this.fallbackTimer = window.setTimeout(() => {
+          if (token !== this.activeToken) return;
+          if (this.paused || ctx.state === 'suspended') {
+            scheduleSafety(2000);
+            return;
+          }
+          this.finishActive(true);
+        }, delayMs);
+      };
+      scheduleSafety(Math.max(3000, durationMs + 5000));
     } catch {
       this.startTimedTextOnly(token, speaker, role, emotion, text, channel, buffer.duration * 1000, onStart);
     }
@@ -711,15 +737,17 @@ export class VoiceoverSystem {
     }
 
     try {
-      const normalized = normalizeTurkishSpeechText(text);
-      const utter = new SpeechSynthesisUtterance(normalized);
+      const sentences = splitSpeechSentences(text);
+      if (sentences.length === 0) {
+        this.startTimedTextOnly(token, speaker, role, emotion, text, channel, estimatedMs, onStart);
+        return;
+      }
+
       const voice = this.pickVoiceForRole(role);
-      utter.lang = voice?.lang || 'tr-TR';
-      if (voice) utter.voice = voice;
-      utter.rate = Math.max(0.75, Math.min(1.32, rate));
-      utter.pitch = Math.max(0.7, Math.min(1.35, pitch));
+      const safeRate = Math.max(0.75, Math.min(1.28, rate));
+      const safePitch = Math.max(0.7, Math.min(1.32, pitch));
       const { gain } = this.computeSpatialParams();
-      utter.volume = Math.max(0, Math.min(1, gain));
+      const safeGain = Math.max(0, Math.min(1, gain));
 
       this.speechStartedAt = performance.now();
       this.speechDurationMs = estimatedMs;
@@ -739,19 +767,60 @@ export class VoiceoverSystem {
       onStart?.('browser', estimatedMs);
 
       let settled = false;
+      let idx = 0;
       const done = (ok: boolean) => {
         if (settled || token !== this.activeToken) return;
         settled = true;
         this.finishActive(ok);
       };
 
-      utter.onend = () => done(true);
-      utter.onerror = () => done(true);
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utter);
+      const scheduleChunkWatchdog = (chunkEstMs: number, expectedIdx: number) => {
+        if (this.fallbackTimer !== null) window.clearTimeout(this.fallbackTimer);
+        const check = () => {
+          if (settled || token !== this.activeToken || idx !== expectedIdx) return;
+          if (this.paused || window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            this.fallbackTimer = window.setTimeout(check, 1500);
+            return;
+          }
+          playNext();
+        };
+        this.fallbackTimer = window.setTimeout(check, Math.max(4000, chunkEstMs + 4500));
+      };
 
-      // Mobile browsers occasionally drop SpeechSynthesis onend; guarantee state unlock
-      this.fallbackTimer = window.setTimeout(() => done(true), estimatedMs + 1500);
+      const playNext = () => {
+        if (settled || token !== this.activeToken) return;
+        if (idx >= sentences.length) {
+          done(true);
+          return;
+        }
+        const currentIdx = idx++;
+        const chunk = sentences[currentIdx];
+        const chunkEstMs = estimateTurkishDurationMs(chunk, safeRate);
+        const utter = new SpeechSynthesisUtterance(chunk);
+        utter.lang = voice?.lang || 'tr-TR';
+        if (voice) utter.voice = voice;
+        utter.rate = safeRate;
+        utter.pitch = safePitch;
+        utter.volume = safeGain;
+        utter.onend = () => {
+          if (settled || token !== this.activeToken) return;
+          if (idx >= sentences.length) {
+            done(true);
+          } else {
+            this.fallbackTimer = window.setTimeout(playNext, 160);
+          }
+        };
+        utter.onerror = () => {
+          if (settled || token !== this.activeToken) return;
+          if (idx >= sentences.length) done(true);
+          else playNext();
+        };
+        window.speechSynthesis.speak(utter);
+        scheduleChunkWatchdog(chunkEstMs, idx);
+      };
+
+      window.speechSynthesis.cancel();
+      playNext();
     } catch {
       this.startTimedTextOnly(token, speaker, role, emotion, text, channel, estimatedMs, onStart);
     }
@@ -767,7 +836,7 @@ export class VoiceoverSystem {
     durationMs: number,
     onStart?: SpeakOptions['onStart']
   ): void {
-    const safeMs = Math.max(1200, Math.min(12_000, Math.round(durationMs)));
+    const safeMs = Math.max(1500, Math.min(45_000, Math.round(durationMs)));
     this.speechStartedAt = performance.now();
     this.speechDurationMs = safeMs;
     this.state = {

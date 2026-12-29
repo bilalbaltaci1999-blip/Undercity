@@ -792,6 +792,7 @@ export class UndercityEngine {
       this.player.setVisible(true);
     }
     this.zeroInputs();
+    this.audio.silencePoliceSiren();
     this.started = false;
     this.phase = 'menu';
     this.renderer.toneMappingExposure = this.baseExposure;
@@ -955,8 +956,8 @@ export class UndercityEngine {
       channel: 'story',
       acoustic: 'street',
       interrupt: true,
-      onEnd: () => {
-        if (onDone) onDone();
+      onEnd: (completed) => {
+        if (completed && onDone) onDone();
       },
     });
   }
@@ -982,6 +983,7 @@ export class UndercityEngine {
         this.crimePolice.wantedHeat = Math.max(0, this.crimePolice.wantedHeat + effect.wantedDelta);
         if (this.crimePolice.wantedHeat <= 1) {
           this.crimePolice.clearWanted();
+          this.audio.silencePoliceSiren();
         } else {
           this.crimePolice.wantedLevel = Math.max(1, Math.min(5, Math.ceil(this.crimePolice.wantedHeat / 100)));
         }
@@ -1235,6 +1237,7 @@ export class UndercityEngine {
     }
     if (res.item.clearWanted) {
       this.crimePolice.clearWanted();
+      this.audio.silencePoliceSiren();
       this.pushNotification('Aranma Temizlendi', 'Polis takibi başarıyla kırıldı.', 'success');
     }
     this.audio.playPurchase();
@@ -1276,6 +1279,7 @@ export class UndercityEngine {
       isOwned: true,
       safeZone: true,
     };
+    this.audio.silencePoliceSiren();
     this.audio.playUiClick(true);
     this.emitHud();
     return true;
@@ -1418,6 +1422,7 @@ export class UndercityEngine {
     this.health = this.maxHealth;
     const hadWanted = this.crimePolice.wantedLevel > 0;
     this.crimePolice.clearWanted();
+    this.audio.silencePoliceSiren();
     this.audio.playMissionChime(true);
     this.pushNotification(
       'Dinlenme Tamamlandı',
@@ -1904,6 +1909,7 @@ export class UndercityEngine {
                 inSafeZone
               );
               if (crime.escalated) {
+                this.audio.playPoliceRadioBeep(true);
                 this.pushNotification(
                   `Aranma Seviyesi ${crime.newLevel}`,
                   'Trafik kazası ihbar edildi. Polis birimleri yönlendiriliyor.',
@@ -1929,6 +1935,7 @@ export class UndercityEngine {
             this.lastSpeedCrimeAt = now;
             const crime = this.crimePolice.reportCrime('speeding', 1, fx, fz, true, inSafeZone);
             if (crime.escalated) {
+              this.audio.playPoliceRadioBeep(true);
               this.pushNotification(
                 `Aranma Seviyesi ${crime.newLevel}`,
                 'Aşırı hız radara takıldı.',
@@ -2067,17 +2074,24 @@ export class UndercityEngine {
         fz,
         inSafeZone,
         maxPolice,
-        (x, z, r, y) => this.world.resolveCollisions(x, z, r, y)
+        (x, z, r, y) => this.world.resolveCollisions(x, z, r, y),
+        this.cameraYaw
       );
-      if (this.crimePolice.policeChasing && !this.activeInterior) {
-        this.audio.playPoliceSirenPulse();
-      }
+      this.audio.updatePoliceSiren(
+        this.crimePolice.wantedLevel > 0 && !this.activeInterior && Number.isFinite(policeRes.nearestUnitDist),
+        policeRes.nearestUnitDist,
+        policeRes.nearestUnitPan,
+        this.crimePolice.wantedLevel,
+        this.crimePolice.policeChasing,
+        dt
+      );
       if (policeRes.playerHitIntensity > 0) {
         const dmgScale = this.economy.hasDamageArmor() ? 0.5 : 1;
         this.health = Math.max(10, this.health - policeRes.playerHitIntensity * 8 * dmgScale);
         this.cameraShake = Math.max(this.cameraShake, policeRes.playerHitIntensity * 0.35);
       }
       if (policeRes.clearedWanted) {
+        this.audio.silencePoliceSiren();
         this.audio.playMissionChime(true);
         this.pushNotification('Aranma Temizlendi', 'Polis takibinden başarıyla kurtuldunuz.', 'success');
       }

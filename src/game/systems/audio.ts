@@ -36,6 +36,15 @@ export class AudioSystem {
   private lastSirenAt = 0;
   private lastCollisionAt = 0;
 
+  // Spatial continuous police siren rig (Turkish/European hi-lo -> wail/yelp on high wanted)
+  private sirenOscA: OscillatorNode | null = null;
+  private sirenOscB: OscillatorNode | null = null;
+  private sirenFilter: BiquadFilterNode | null = null;
+  private sirenPanner: StereoPannerNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenPhase = 0;
+  private sirenActive = false;
+
   // Lightweight procedural in-phone radio / music player (zero external MP3 assets)
   private radioPlaying = false;
   private radioStation = 0; // 0: UNDER FM 98.4, 1: Gece Synth, 2: Sahil Chill
@@ -163,6 +172,50 @@ export class AudioSystem {
       this.introEngineGain.connect(this.masterGain);
       this.introEngineOsc.start();
 
+      // Smooth horn-filtered stereo police siren rig (silent until active pursuit)
+      this.sirenFilter = this.ctx.createBiquadFilter();
+      this.sirenFilter.type = 'bandpass';
+      this.sirenFilter.frequency.value = 1080;
+      this.sirenFilter.Q.value = 1.05;
+
+      const sirenWarmLp = this.ctx.createBiquadFilter();
+      sirenWarmLp.type = 'lowpass';
+      sirenWarmLp.frequency.value = 2150;
+
+      this.sirenPanner = typeof this.ctx.createStereoPanner === 'function'
+        ? this.ctx.createStereoPanner()
+        : null;
+
+      this.sirenGain = this.ctx.createGain();
+      this.sirenGain.gain.value = 0;
+
+      this.sirenOscA = this.ctx.createOscillator();
+      this.sirenOscA.type = 'sine';
+      this.sirenOscA.frequency.value = 660;
+      const sirenSubGainA = this.ctx.createGain();
+      sirenSubGainA.gain.value = 0.72;
+      this.sirenOscA.connect(sirenSubGainA);
+      sirenSubGainA.connect(this.sirenFilter);
+
+      this.sirenOscB = this.ctx.createOscillator();
+      this.sirenOscB.type = 'triangle';
+      this.sirenOscB.frequency.value = 663;
+      const sirenSubGainB = this.ctx.createGain();
+      sirenSubGainB.gain.value = 0.24;
+      this.sirenOscB.connect(sirenSubGainB);
+      sirenSubGainB.connect(this.sirenFilter);
+
+      this.sirenFilter.connect(sirenWarmLp);
+      if (this.sirenPanner) {
+        sirenWarmLp.connect(this.sirenPanner);
+        this.sirenPanner.connect(this.sirenGain);
+      } else {
+        sirenWarmLp.connect(this.sirenGain);
+      }
+      this.sirenGain.connect(this.masterGain);
+      this.sirenOscA.start();
+      this.sirenOscB.start();
+
       this.unlocked = true;
       return this.ctx.state === 'running';
     } catch {
@@ -185,6 +238,9 @@ export class AudioSystem {
     }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : this.masterVolume * 0.56, this.ctx.currentTime, 0.06);
+    }
+    if (muted) {
+      this.silencePoliceSiren();
     }
   }
 
@@ -428,18 +484,25 @@ export class AudioSystem {
   public playHorn(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 1080;
+    flt.Q.value = 1.2;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.11, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.11 * this.sfxVolume, t + 0.02);
+    g.gain.setValueAtTime(0.095 * this.sfxVolume, t + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    flt.connect(g);
     g.connect(this.masterGain);
 
-    for (const freq of [392, 494]) {
+    for (const freq of [392, 493.88]) {
       const osc = this.ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.value = freq;
-      osc.connect(g);
+      osc.connect(flt);
       osc.start(t);
-      osc.stop(t + 0.28);
+      osc.stop(t + 0.32);
     }
   }
 
@@ -488,12 +551,17 @@ export class AudioSystem {
     notes.forEach((freq, i) => {
       const osc = this.ctx!.createOscillator();
       const g = this.ctx!.createGain();
-      osc.type = success ? 'triangle' : 'sawtooth';
+      const flt = this.ctx!.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.value = success ? 2200 : 720;
+      osc.type = 'triangle';
       osc.frequency.value = freq;
       const start = t + i * 0.09;
-      g.gain.setValueAtTime((success ? 0.1 : 0.06) * this.sfxVolume, start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime((success ? 0.1 : 0.075) * this.sfxVolume, start + 0.015);
       g.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
-      osc.connect(g);
+      osc.connect(flt);
+      flt.connect(g);
       g.connect(this.masterGain!);
       osc.start(start);
       osc.stop(start + 0.36);
@@ -504,13 +572,18 @@ export class AudioSystem {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 620;
     const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(160, t);
-    osc.frequency.linearRampToValueAtTime(115, t + 0.14);
-    g.gain.setValueAtTime(0.08 * this.sfxVolume, t);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(165, t);
+    osc.frequency.linearRampToValueAtTime(118, t + 0.14);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.08 * this.sfxVolume, t + 0.012);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    osc.connect(g);
+    osc.connect(flt);
+    flt.connect(g);
     g.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.17);
@@ -537,24 +610,107 @@ export class AudioSystem {
     osc.stop(t + 2.2);
   }
 
-  public playPoliceSirenPulse(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+  /**
+   * Continuous smooth spatial police siren:
+   * - Wanted 1–2: authentic Turkish/European two-tone Hi-Lo horn (~670 Hz / 890 Hz)
+   * - Wanted 3–5 (active chase): dynamic wail/yelp modulation with distance rolloff & stereo pan
+   */
+  public updatePoliceSiren(
+    active: boolean,
+    nearestDistM: number,
+    panX: number,
+    wantedLevel: number,
+    chasing: boolean,
+    dt: number
+  ): void {
+    if (!this.ctx || !this.sirenGain || !this.sirenOscA || !this.sirenOscB || !this.sirenFilter) return;
+    const now = this.ctx.currentTime;
+
+    if (!active || this.muted || this.ctx.state !== 'running' || nearestDistM > 300) {
+      this.sirenActive = false;
+      this.sirenGain.gain.setTargetAtTime(0, now, 0.16);
+      return;
+    }
+
+    this.sirenActive = true;
+    const safeDt = Math.max(0.004, Math.min(0.1, dt));
+    const urgent = wantedLevel >= 3 && chasing;
+
+    // Realistic distance rolloff + slight boost when actively pursued nearby
+    const distNorm = Math.max(0, Math.min(1, 1 - (Math.max(8, nearestDistM) - 8) / 260));
+    const atten = distNorm * distNorm;
+    const baseAmp = (chasing ? 0.082 : 0.048) * this.sfxVolume * atten;
+
+    let targetFreq = 670;
+    if (urgent) {
+      // Smooth urgent yelp/wail sweep
+      this.sirenPhase += safeDt * 1.15;
+      const sweep = Math.sin(this.sirenPhase * Math.PI * 2) * 0.5 + 0.5;
+      targetFreq = 640 + sweep * 460;
+      this.sirenOscA.frequency.setTargetAtTime(targetFreq, now, 0.025);
+      this.sirenOscB.frequency.setTargetAtTime(targetFreq * 1.004 + 2, now, 0.025);
+    } else {
+      // Crisp European/Turkish Hi-Lo two-tone police siren (~0.52s per tone with soft glide)
+      this.sirenPhase += safeDt * 1.9;
+      const hi = Math.floor(this.sirenPhase) % 2 === 1;
+      targetFreq = hi ? 892 : 668;
+      this.sirenOscA.frequency.setTargetAtTime(targetFreq, now, 0.022);
+      this.sirenOscB.frequency.setTargetAtTime(targetFreq * 1.0035, now, 0.022);
+    }
+
+    // Track horn resonance center smoothly with pitch so distant siren stays warm & muffled
+    const filterCenter = 900 + atten * 460 + (targetFreq - 660) * 0.35;
+    this.sirenFilter.frequency.setTargetAtTime(filterCenter, now, 0.06);
+    if (this.sirenPanner) {
+      const clampedPan = Math.max(-0.85, Math.min(0.85, Number.isFinite(panX) ? panX : 0));
+      this.sirenPanner.pan.setTargetAtTime(clampedPan, now, 0.06);
+    }
+    this.sirenGain.gain.setTargetAtTime(baseAmp, now, 0.09);
+  }
+
+  public silencePoliceSiren(): void {
+    this.sirenActive = false;
+    if (this.ctx && this.sirenGain) {
+      this.sirenGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  public isPoliceSirenActive(): boolean {
+    return this.sirenActive;
+  }
+
+  /** Crisp VHF police dispatch radio squelch cue triggered on pursuit start / escalation */
+  public playPoliceRadioBeep(escalate = false): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
     const nowMs = performance.now();
-    if (nowMs - this.lastSirenAt < 1400) return;
+    if (nowMs - this.lastSirenAt < 1800) return;
     this.lastSirenAt = nowMs;
     const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(660, t);
-    osc.frequency.linearRampToValueAtTime(880, t + 0.25);
-    osc.frequency.linearRampToValueAtTime(640, t + 0.55);
-    g.gain.setValueAtTime(0.042 * this.sfxVolume, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
-    osc.connect(g);
-    g.connect(this.masterGain);
-    osc.start(t);
-    osc.stop(t + 0.65);
+    const freqs = escalate ? [1240, 1680, 1240] : [1320, 1560];
+    freqs.forEach((f, i) => {
+      const osc = this.ctx!.createOscillator();
+      const flt = this.ctx!.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.value = 1480;
+      flt.Q.value = 2.0;
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const start = t + i * 0.075;
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.048 * this.sfxVolume, start + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.062);
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(start);
+      osc.stop(start + 0.068);
+    });
+  }
+
+  /** Legacy shim kept safe if invoked directly */
+  public playPoliceSirenPulse(): void {
+    this.playPoliceRadioBeep(false);
   }
 
   public playLapChime(): void {
@@ -792,9 +948,15 @@ export class AudioSystem {
 
   public dispose(): void {
     this.stopRadioLoop();
+    this.silencePoliceSiren();
     if (this.ctx) {
       this.scoreOscs = [];
       this.radioGain = null;
+      this.sirenOscA = null;
+      this.sirenOscB = null;
+      this.sirenFilter = null;
+      this.sirenPanner = null;
+      this.sirenGain = null;
       void this.ctx.close();
       this.ctx = null;
     }

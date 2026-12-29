@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NpcRole, VoiceEmotion, VoiceRole } from '../types';
+import { createPoliceDoorTexture, createPoliceRoofTexture } from '../rendering/policeLivery';
 import { RoadNetwork } from '../world/roadNetwork';
 import { roadDeckYAt } from '../world/terrain';
 import { ROAD_SURFACE_OFFSET, SIDEWALK_HEIGHT_ABOVE_ROAD } from '../world/worldConfig';
@@ -168,22 +169,40 @@ export class LivingCitySystem {
   private readonly taxiSignGeo = new THREE.BoxGeometry(0.68, 0.2, 0.22);
   private readonly taxiStripeGeo = new THREE.BoxGeometry(1.94, 0.1, 4.3);
   private readonly policeDoorGeo = new THREE.BoxGeometry(1.93, 0.54, 1.9);
-  private readonly policeBarBaseGeo = new THREE.BoxGeometry(1.1, 0.06, 0.28);
+  private readonly policeDoorPanelGeo = new THREE.PlaneGeometry(1.92, 0.52);
+  private readonly policeRoofBadgeGeo = new THREE.PlaneGeometry(1.42, 1.36);
+  private readonly policePushBarCrossGeo = new THREE.BoxGeometry(1.22, 0.08, 0.1);
+  private readonly policePushBarPostGeo = new THREE.BoxGeometry(0.1, 0.42, 0.14);
+  private readonly policeAntGeo = new THREE.CylinderGeometry(0.012, 0.018, 0.88, 5);
+  private readonly policeBarBaseGeo = new THREE.BoxGeometry(1.22, 0.06, 0.28);
   private readonly policeLightGeo = new THREE.BoxGeometry(0.46, 0.11, 0.24);
+  private readonly policeCenterLampGeo = new THREE.BoxGeometry(0.24, 0.1, 0.22);
+  private readonly policeHlGeo = new THREE.BoxGeometry(0.42, 0.13, 0.08);
+  private readonly policeTlGeo = new THREE.BoxGeometry(0.44, 0.11, 0.08);
+  private readonly policeVestBandGeo = new THREE.CylinderGeometry(0.195, 0.172, 0.28, 10);
+  private readonly policeVestStripeGeo = new THREE.CylinderGeometry(0.2, 0.196, 0.045, 10);
 
   private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly headMat = new THREE.MeshBasicMaterial({ color: 0xfff6d1 });
   private lastHeadNight = true;
   private readonly glassMat = new THREE.MeshStandardMaterial({ color: 0x101822, roughness: 0.12, metalness: 0.88 });
   private readonly trimMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.65, metalness: 0.35 });
+  private readonly chromeMat = new THREE.MeshStandardMaterial({ color: 0xc8d0da, roughness: 0.22, metalness: 0.88 });
   private readonly tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.05 });
   private readonly rimMat = new THREE.MeshStandardMaterial({ color: 0xaeb5be, roughness: 0.28, metalness: 0.85 });
   private readonly eyeMat = new THREE.MeshBasicMaterial({ color: 0x14161a });
   private readonly mouthMat = new THREE.MeshBasicMaterial({ color: 0x3b1818 });
   private readonly badgeMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.25, metalness: 0.85 });
+  private readonly policeVestMat = new THREE.MeshStandardMaterial({ color: 0xd4e21a, roughness: 0.68, metalness: 0.08 });
+  private readonly policeReflectMat = new THREE.MeshStandardMaterial({ color: 0xeef6ff, roughness: 0.35, metalness: 0.35 });
   private readonly tailMat = new THREE.MeshBasicMaterial({ color: 0xd9262e });
   private readonly policeRedMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
   private readonly policeBlueMat = new THREE.MeshBasicMaterial({ color: 0x1e6fff });
+  private readonly policeWhiteStrobeMat = new THREE.MeshBasicMaterial({ color: 0xe8f3ff });
+  private readonly policeDoorTex: THREE.CanvasTexture;
+  private readonly policeRoofTex: THREE.CanvasTexture;
+  private readonly policeDoorLiveryMat: THREE.MeshStandardMaterial;
+  private readonly policeRoofLiveryMat: THREE.MeshStandardMaterial;
   private readonly taxiSignTex: THREE.CanvasTexture;
   private readonly taxiSignMat: THREE.MeshBasicMaterial;
   private readonly busSignTex: THREE.CanvasTexture;
@@ -206,6 +225,20 @@ export class LivingCitySystem {
     this.npcShoulderGeo.rotateZ(Math.PI * 0.5);
     this.npcLegGeo.translate(0, -0.37, 0);
     this.npcArmGeo.translate(0, -0.24, 0);
+    this.policeRoofBadgeGeo.rotateX(-Math.PI * 0.5);
+
+    this.policeDoorTex = createPoliceDoorTexture();
+    this.policeRoofTex = createPoliceRoofTexture();
+    this.policeDoorLiveryMat = new THREE.MeshStandardMaterial({
+      map: this.policeDoorTex,
+      roughness: 0.28,
+      metalness: 0.35,
+    });
+    this.policeRoofLiveryMat = new THREE.MeshStandardMaterial({
+      map: this.policeRoofTex,
+      roughness: 0.32,
+      metalness: 0.25,
+    });
 
     this.taxiSignTex = makeSignTex('#fbbf24', '#171a20', 'TAKSİ');
     this.taxiSignMat = new THREE.MeshBasicMaterial({ map: this.taxiSignTex });
@@ -449,29 +482,81 @@ export class LivingCitySystem {
       colRadius = 1.12;
       halfLength = 1.38;
       baseSpeed = 12 + Math.random() * 10;
-      const darkPaint = this.getCachedMat(0x171a20, 0.26, 0.68);
-      const whitePaint = this.getCachedMat(0xf2f2ee, 0.3, 0.4);
-      const body = new THREE.Mesh(this.sedanBodyGeo, darkPaint);
+      const navyPaint = this.getCachedMat(0x0f2547, 0.26, 0.62);
+      const whitePaint = this.getCachedMat(0xf2f4f8, 0.3, 0.35);
+      const body = new THREE.Mesh(this.sedanBodyGeo, navyPaint);
       body.position.y = 0.6;
       body.castShadow = true;
       const doorBand = new THREE.Mesh(this.policeDoorGeo, whitePaint);
       doorBand.position.set(0, 0.61, -0.15);
+      const doorR = new THREE.Mesh(this.policeDoorPanelGeo, this.policeDoorLiveryMat);
+      doorR.position.set(0.972, 0.61, -0.15);
+      doorR.rotation.y = Math.PI * 0.5;
+      const doorL = new THREE.Mesh(this.policeDoorPanelGeo, this.policeDoorLiveryMat);
+      doorL.position.set(-0.972, 0.61, -0.15);
+      doorL.rotation.y = -Math.PI * 0.5;
       const cab = new THREE.Mesh(this.sedanCabGeo, this.glassMat);
       cab.position.set(0, 1.1, -0.2);
       const roof = new THREE.Mesh(this.sedanRoofGeo, whitePaint);
       roof.position.set(0, 1.36, -0.2);
+      const roofBadge = new THREE.Mesh(this.policeRoofBadgeGeo, this.policeRoofLiveryMat);
+      roofBadge.position.set(0, 1.406, -0.2);
       const barBase = new THREE.Mesh(this.policeBarBaseGeo, this.trimMat);
-      barBase.position.set(0, 1.43, -0.15);
+      barBase.position.set(0, 1.44, -0.16);
       const lightR = new THREE.Mesh(this.policeLightGeo, this.policeRedMat);
-      lightR.position.set(-0.28, 1.48, -0.15);
+      lightR.position.set(-0.34, 1.49, -0.16);
+      const lightC = new THREE.Mesh(this.policeCenterLampGeo, this.policeWhiteStrobeMat);
+      lightC.position.set(0, 1.49, -0.16);
       const lightB = new THREE.Mesh(this.policeLightGeo, this.policeBlueMat);
-      lightB.position.set(0.28, 1.48, -0.15);
-      const hl = new THREE.Mesh(this.sedanHlGeo, this.headMat);
-      hl.position.set(0, 0.65, 2.21);
-      const tl = new THREE.Mesh(this.sedanTlGeo, this.tailMat);
-      tl.position.set(0, 0.68, -2.21);
+      lightB.position.set(0.34, 1.49, -0.16);
+      const ant = new THREE.Mesh(this.policeAntGeo, this.chromeMat);
+      ant.position.set(-0.56, 1.38, -1.78);
+      ant.rotation.x = -0.12;
+      const bumperF = new THREE.Mesh(this.bumperGeo, this.trimMat);
+      bumperF.position.set(0, 0.36, 2.2);
+      const bumperR = new THREE.Mesh(this.bumperGeo, this.trimMat);
+      bumperR.position.set(0, 0.36, -2.2);
+      const pushTop = new THREE.Mesh(this.policePushBarCrossGeo, this.chromeMat);
+      pushTop.position.set(0, 0.68, 2.34);
+      const pushMid = new THREE.Mesh(this.policePushBarCrossGeo, this.trimMat);
+      pushMid.position.set(0, 0.44, 2.34);
+      const pushPostL = new THREE.Mesh(this.policePushBarPostGeo, this.trimMat);
+      pushPostL.position.set(-0.44, 0.56, 2.29);
+      const pushPostR = new THREE.Mesh(this.policePushBarPostGeo, this.trimMat);
+      pushPostR.position.set(0.44, 0.56, 2.29);
+      const hlL = new THREE.Mesh(this.policeHlGeo, this.headMat);
+      hlL.position.set(-0.66, 0.66, 2.22);
+      const hlR = new THREE.Mesh(this.policeHlGeo, this.headMat);
+      hlR.position.set(0.66, 0.66, 2.22);
+      const tlL = new THREE.Mesh(this.policeTlGeo, this.tailMat);
+      tlL.position.set(-0.64, 0.68, -2.22);
+      const tlR = new THREE.Mesh(this.policeTlGeo, this.tailMat);
+      tlR.position.set(0.64, 0.68, -2.22);
       this.addFourWheels(g, 0.92, 1.38, 0.35);
-      g.add(body, doorBand, cab, roof, barBase, lightR, lightB, hl, tl);
+      g.add(
+        body,
+        doorBand,
+        doorR,
+        doorL,
+        cab,
+        roof,
+        roofBadge,
+        barBase,
+        lightR,
+        lightC,
+        lightB,
+        ant,
+        bumperF,
+        bumperR,
+        pushTop,
+        pushMid,
+        pushPostL,
+        pushPostR,
+        hlL,
+        hlR,
+        tlL,
+        tlR
+      );
     } else {
       colRadius = 1.1;
       halfLength = 1.35;
@@ -587,9 +672,15 @@ export class LivingCitySystem {
       const brim = new THREE.Mesh(this.npcBrimGeo, this.trimMat);
       brim.position.set(0, 0.068, 0.095);
       headGroup.add(cap, brim);
+      const vest = new THREE.Mesh(this.policeVestBandGeo, this.policeVestMat);
+      vest.scale.set(1.06, 1, 0.73);
+      vest.position.set(0, 1.07, 0);
+      const stripeLo = new THREE.Mesh(this.policeVestStripeGeo, this.policeReflectMat);
+      stripeLo.scale.set(1.05, 1, 0.73);
+      stripeLo.position.set(0, 0.98, 0);
       const badge = new THREE.Mesh(this.npcBadgeGeo, this.badgeMat);
-      badge.position.set(0.09, 1.15, 0.125);
-      g.add(badge);
+      badge.position.set(0.09, 1.15, 0.145);
+      g.add(vest, stripeLo, badge);
     } else if (identity.role === 'mechanic') {
       const cap = new THREE.Mesh(this.npcCapGeo, this.getCachedMat(0x991b1b, 0.8, 0));
       cap.position.set(0, 0.095, 0);
@@ -688,9 +779,12 @@ export class LivingCitySystem {
     this.frameTick++;
     this.sirenClock += dt;
 
-    const strobe = Math.floor(this.sirenClock * 6.5) % 2 === 0;
-    this.policeRedMat.color.setHex(strobe ? 0xff1e2d : 0x3b0c10);
-    this.policeBlueMat.color.setHex(strobe ? 0x0c2142 : 0x2280ff);
+    const strobeCycle = (this.sirenClock * 5.2) % 2;
+    const redOn = (strobeCycle >= 0 && strobeCycle < 0.35) || (strobeCycle >= 0.45 && strobeCycle < 0.8);
+    const blueOn = (strobeCycle >= 1.0 && strobeCycle < 1.35) || (strobeCycle >= 1.45 && strobeCycle < 1.8);
+    this.policeRedMat.color.setHex(redOn ? 0xff1e2d : 0x3b0c10);
+    this.policeBlueMat.color.setHex(blueOn ? 0x2280ff : 0x0c2142);
+    this.policeWhiteStrobeMat.color.setHex(redOn && blueOn ? 0xffffff : 0x334155);
 
     const isNightHead = nightFactor > 0.3;
     if (isNightHead !== this.lastHeadNight) {
@@ -949,13 +1043,21 @@ export class LivingCitySystem {
         p.anim += stepDt * 1.8;
         p.legL.rotation.x = THREE.MathUtils.damp(p.legL.rotation.x, 0, 10, stepDt);
         p.legR.rotation.x = THREE.MathUtils.damp(p.legR.rotation.x, 0, 10, stepDt);
-        p.armL.rotation.x = THREE.MathUtils.damp(p.armL.rotation.x, Math.sin(p.anim) * 0.03, 10, stepDt);
-        p.armR.rotation.x = THREE.MathUtils.damp(p.armR.rotation.x, -Math.sin(p.anim) * 0.03, 10, stepDt);
         p.jawMesh.scale.y = THREE.MathUtils.damp(p.jawMesh.scale.y, 0.4, 16, stepDt);
-        if (p.state === 'react') {
-          p.heading = dampAngle(p.heading, Math.atan2(focusX - p.x, focusZ - p.z), 7.5, stepDt);
+        const nearIntersection = p.state === 'pause' && (na.isIntersection || nb.isIntersection);
+        if (p.role === 'police' && nearIntersection) {
+          // Subtle traffic-directing right-arm wave gesture at intersections
+          p.armL.rotation.x = THREE.MathUtils.damp(p.armL.rotation.x, 0.08, 8, stepDt);
+          p.armR.rotation.x = THREE.MathUtils.damp(p.armR.rotation.x, -1.65 - Math.sin(p.anim * 2.2) * 0.42, 8, stepDt);
+          p.headGroup.rotation.y = THREE.MathUtils.damp(p.headGroup.rotation.y, Math.sin(p.anim * 0.9) * 0.35, 5, stepDt);
         } else {
-          p.headGroup.rotation.y = THREE.MathUtils.damp(p.headGroup.rotation.y, Math.sin(p.anim * 0.65) * 0.25, 4, stepDt);
+          p.armL.rotation.x = THREE.MathUtils.damp(p.armL.rotation.x, Math.sin(p.anim) * 0.03, 10, stepDt);
+          p.armR.rotation.x = THREE.MathUtils.damp(p.armR.rotation.x, -Math.sin(p.anim) * 0.03, 10, stepDt);
+          if (p.state === 'react') {
+            p.heading = dampAngle(p.heading, Math.atan2(focusX - p.x, focusZ - p.z), 7.5, stepDt);
+          } else {
+            p.headGroup.rotation.y = THREE.MathUtils.damp(p.headGroup.rotation.y, Math.sin(p.anim * 0.65) * 0.25, 4, stepDt);
+          }
         }
       }
 
@@ -1126,21 +1228,39 @@ export class LivingCitySystem {
     this.taxiSignGeo.dispose();
     this.taxiStripeGeo.dispose();
     this.policeDoorGeo.dispose();
+    this.policeDoorPanelGeo.dispose();
+    this.policeRoofBadgeGeo.dispose();
+    this.policePushBarCrossGeo.dispose();
+    this.policePushBarPostGeo.dispose();
+    this.policeAntGeo.dispose();
     this.policeBarBaseGeo.dispose();
     this.policeLightGeo.dispose();
+    this.policeCenterLampGeo.dispose();
+    this.policeHlGeo.dispose();
+    this.policeTlGeo.dispose();
+    this.policeVestBandGeo.dispose();
+    this.policeVestStripeGeo.dispose();
     for (const m of this.matCache.values()) m.dispose();
     this.matCache.clear();
     this.headMat.dispose();
     this.glassMat.dispose();
     this.trimMat.dispose();
+    this.chromeMat.dispose();
     this.tireMat.dispose();
     this.rimMat.dispose();
     this.eyeMat.dispose();
     this.mouthMat.dispose();
     this.badgeMat.dispose();
+    this.policeVestMat.dispose();
+    this.policeReflectMat.dispose();
     this.tailMat.dispose();
     this.policeRedMat.dispose();
     this.policeBlueMat.dispose();
+    this.policeWhiteStrobeMat.dispose();
+    this.policeDoorTex.dispose();
+    this.policeRoofTex.dispose();
+    this.policeDoorLiveryMat.dispose();
+    this.policeRoofLiveryMat.dispose();
     this.taxiSignTex.dispose();
     this.taxiSignMat.dispose();
     this.busSignTex.dispose();

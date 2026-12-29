@@ -37,6 +37,7 @@ import {
   MAP_OCEAN_DEEP,
   MAP_TERRAIN_SIZE,
   drawRoadSegmentCased,
+  sortRoadsByTier,
 } from '../game/world/mapRenderer';
 import { RoadNetwork } from '../game/world/roadNetwork';
 import { WORLD_HALF, WORLD_SIZE } from '../game/world/worldConfig';
@@ -282,8 +283,10 @@ export function FullMapModal({
     const minVisZ = panZ - (h * 0.5) / curScale - 120;
     const maxVisZ = panZ + (h * 0.5) / curScale + 120;
 
-    const visRoads = roads.segments.filter(
-      (s) => !(s.maxX < minVisX || s.minX > maxVisX || s.maxZ < minVisZ || s.minZ > maxVisZ)
+    const visRoads = sortRoadsByTier(
+      roads.segments.filter(
+        (s) => !(s.maxX < minVisX || s.minX > maxVisX || s.maxZ < minVisZ || s.minZ > maxVisZ)
+      )
     );
     for (let i = 0; i < visRoads.length; i++) {
       const s = visRoads[i];
@@ -756,36 +759,49 @@ export function FullMapModal({
             className="w-full h-full block cursor-grab active:cursor-grabbing"
           />
 
-          {/* Crisp Interactive Icon + Uppercase Landmark Badges (1-to-1 anchored on real world coords!) */}
+          {/* Crisp Interactive Icon + Uppercase Landmark Badges (collision-culled for zero overlap!) */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
-            {MAP_FEATURE_BADGES.map((badge) => {
-              const sx = toScreenX(badge.x);
-              const sy = toScreenY(badge.z);
-              if (sx < -80 || sx > canvasDims.w + 80 || sy < -40 || sy > canvasDims.h + 40) {
-                return null;
-              }
-              const isSel = selected.kind === 'district' && selected.item.id === badge.districtId;
-              return (
-                <button
-                  key={badge.districtId}
-                  onClick={() => {
-                    const d = DISTRICTS.find((item) => item.id === badge.districtId);
-                    if (!d) return;
-                    setSelected({ kind: 'district', item: d });
-                    setDrawerOpen(true);
-                  }}
-                  style={{ transform: `translate(${sx}px, ${sy}px) translate(-50%, -50%)` }}
-                  className={`pointer-events-auto absolute top-0 left-0 flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] sm:text-[11px] font-display font-bold tracking-wide text-white shadow-lg transition-colors cursor-pointer ${
-                    isSel
-                      ? 'bg-red-700/95 border-red-400'
-                      : 'bg-[#11161d]/86 border-white/25 hover:bg-[#1a222c]/95'
-                  }`}
-                >
-                  <BadgeIcon icon={badge.icon} />
-                  <span className="whitespace-nowrap">{badge.label}</span>
-                </button>
-              );
-            })}
+            {(() => {
+              const placed: Array<{ x0: number; x1: number; y0: number; y1: number }> = [];
+              return MAP_FEATURE_BADGES.map((badge) => {
+                const sx = toScreenX(badge.x);
+                const sy = toScreenY(badge.z);
+                if (sx < -80 || sx > canvasDims.w + 80 || sy < -40 || sy > canvasDims.h + 40) {
+                  return null;
+                }
+                const isSel = selected.kind === 'district' && selected.item.id === badge.districtId;
+                const estW = Math.max(82, badge.label.length * 7.2 + 28);
+                const estH = 24;
+                const box = { x0: sx - estW * 0.5, x1: sx + estW * 0.5, y0: sy - estH * 0.5, y1: sy + estH * 0.5 };
+                if (
+                  !isSel &&
+                  placed.some((p) => box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0)
+                ) {
+                  return null;
+                }
+                placed.push(box);
+                return (
+                  <button
+                    key={badge.districtId}
+                    onClick={() => {
+                      const d = DISTRICTS.find((item) => item.id === badge.districtId);
+                      if (!d) return;
+                      setSelected({ kind: 'district', item: d });
+                      setDrawerOpen(true);
+                    }}
+                    style={{ transform: `translate(${sx}px, ${sy}px) translate(-50%, -50%)` }}
+                    className={`pointer-events-auto absolute top-0 left-0 flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] sm:text-[11px] font-display font-bold tracking-wide text-white shadow-lg transition-colors cursor-pointer ${
+                      isSel
+                        ? 'bg-red-700/95 border-red-400'
+                        : 'bg-[#11161d]/86 border-white/25 hover:bg-[#1a222c]/95'
+                    }`}
+                  >
+                    <BadgeIcon icon={badge.icon} />
+                    <span className="whitespace-nowrap">{badge.label}</span>
+                  </button>
+                );
+              });
+            })()}
           </div>
 
           {/* Top-Left Crisp North Compass Arrow */}

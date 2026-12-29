@@ -23,17 +23,17 @@ export function westRiverMask(x: number, z: number): number {
     }
   }
 
-  // Wide SW Harbor basin framing the LİMAN piers around (-2550, 2250)
-  const bayDx = (x + 2150) / 1080;
-  const bayDz = (z - 2750) / 760;
+  // Wide SW Harbor basin framing the LİMAN quay strictly outside concrete deck (east of -2020, south of 2680)
+  const bayDx = (x + 1950) / 980;
+  const bayDz = (z - 2820) / 680;
   const harborDist = Math.hypot(bayDx, bayDz);
   const harbor = 1 - smoothstep(0.62, 1.04, harborDist);
 
-  // Small protective breakwater cut carving water around South-West pier edges
-  const slipDx = (x + 2750) / 560;
-  const slipDz = (z - 2700) / 310;
+  // Protective deepwater berth directly south of the concrete quay wall (z >= 2680)
+  const slipDx = (x + 2660) / 660;
+  const slipDz = (z - 2820) / 290;
   const slip = Math.hypot(slipDx, slipDz);
-  const pierWater = slip < 1 ? (1 - smoothstep(0.68, 1.0, slip)) * 0.92 : 0;
+  const pierWater = slip < 1 ? (1 - smoothstep(0.68, 1.0, slip)) * 0.94 : 0;
 
   return Math.max(river, harbor, pierWater);
 }
@@ -103,17 +103,6 @@ export function coastZAt(x: number): number {
   return 2980 + Math.sin(x * 0.00095) * 145 + Math.cos(x * 0.0022) * 55;
 }
 
-/**
- * Deterministic continuous heightfield across the entire 12 × 12 km island world.
- * Matches the satellite map layout 1-to-1:
- * - Organic island surrounded by deep ocean + 5 scenic offshore islets
- * - West International Airport plateau (twin runways)
- * - SW Deep Harbor & Port Docklands (rectangular concrete piers)
- * - Winding West River valley separating Airport/Harbor from Downtown
- * - Flat dense Central Metropolis
- * - East Motorsport Raceway & SE Logistics Yard
- * - NW rugged dark alpine mountains + central turquoise Crater Lake + NE golden desert canyon
- */
 /** Shared world-zone predicates keeping terrain heightfield, satellite atlas, and minimap 1-to-1 aligned */
 export function isInPortDeck(x: number, z: number): boolean {
   return x > -3280 && x < -2020 && z > 1880 && z < 2680;
@@ -137,6 +126,49 @@ export function isInMetroBasin(x: number, z: number): boolean {
 
 export function isInWestTownPad(x: number, z: number): boolean {
   return Math.hypot(x + 3650, z - 980) < 560;
+}
+
+/** Signed outward distance from an axis-aligned rectangle (0 inside, >0 outside) */
+function rectOutDist(x: number, z: number, minX: number, maxX: number, minZ: number, maxZ: number): number {
+  const dx = Math.max(minX - x, 0, x - maxX);
+  const dz = Math.max(minZ - z, 0, z - maxZ);
+  return Math.hypot(dx, dz);
+}
+
+/** Smooth flattening weight [0..1] blending dry land smoothly into Harbor, Airport, and Raceway pads */
+function landPadFlattenWeight(x: number, z: number): { weight: number; targetY: number } {
+  // Port deck west & north land approaches (never lift south/east water faces!)
+  const portApproach =
+    x <= -2020 && z <= 2680
+      ? 1 - smoothstep(0, 380, rectOutDist(x, z, -3280, -2020, 1880, 2680))
+      : 0;
+  // Airport plateau perimeter ramp
+  const airportRamp = 1 - smoothstep(0, 420, rectOutDist(x, z, -4680, -2500, -1150, 190));
+  // Raceway pad perimeter ramp
+  const raceDist = Math.hypot((x - 3750) * 0.92, z + 380);
+  const raceRamp = 1 - smoothstep(820, 1280, raceDist);
+  // Stadium pad ramp
+  const stadiumRamp = 1 - smoothstep(180, 340, Math.hypot(x + 950, z - 1250));
+
+  let weight = 0;
+  let targetY = 0.25;
+  if (portApproach > weight) {
+    weight = portApproach;
+    targetY = 0.48;
+  }
+  if (airportRamp > weight) {
+    weight = airportRamp;
+    targetY = 0.22;
+  }
+  if (raceRamp > weight) {
+    weight = raceRamp;
+    targetY = 0.26;
+  }
+  if (stadiumRamp > weight) {
+    weight = stadiumRamp;
+    targetY = 0.08;
+  }
+  return { weight, targetY };
 }
 
 export function groundHeightAt(x: number, z: number): number {
@@ -179,10 +211,6 @@ export function groundHeightAt(x: number, z: number): number {
     mainIsland > 0.2 ? westRiverMask(x, z) : 0,
     lakeMaskAt(x, z)
   );
-  if (waterChannel > 0.08) {
-    const d = smoothstep(0.08, 0.78, waterChannel);
-    return -0.15 - d * 6.2;
-  }
 
   // Base terrain height
   let h = 0.25;
@@ -212,13 +240,19 @@ export function groundHeightAt(x: number, z: number): number {
   const ridge = 1 - Math.abs(fbm2D(x + 360, z - 210, 1180, 3, 53) * 2 - 1);
   let mountains = northT * (26 + mNoise * 78 + ridge * ridge * 82);
 
-  // Carve smooth caldera rim around central alpine crater lake (0, -3320)
+  // Carve smooth caldera rim around central alpine crater lake (0, -3320) & northern scenic pass
   const lakeDist = Math.hypot(x * 0.88, z + 3320);
-  mountains *= 0.28 + 0.72 * smoothstep(380, 720, lakeDist);
+  mountains *= 0.24 + 0.76 * smoothstep(380, 760, lakeDist);
 
-  // Carve dramatic valley corridor for the central north mountain highway
+  // Carve gentle valley corridor for the central north mountain highway & northern ring ridge
   const roadX = Math.sin(z * 0.0018) * 140;
-  mountains *= 0.34 + 0.66 * smoothstep(65, 290, Math.abs(x - roadX));
+  mountains *= 0.28 + 0.72 * smoothstep(65, 310, Math.abs(x - roadX));
+  const northRingPass = Math.abs(z + 3760);
+  if (Math.abs(x) < 2100 && northRingPass < 380) {
+    const passX = 1 - smoothstep(1250, 2100, Math.abs(x));
+    const passZ = 1 - smoothstep(85, 380, northRingPass);
+    mountains *= 1 - 0.58 * passX * passZ;
+  }
 
   // Northeast golden sandstone canyon / terraced desert mesa peaks with sharper ridge erosion
   const desert = desertFactorAt(x, z);
@@ -250,9 +284,23 @@ export function groundHeightAt(x: number, z: number): number {
     h = h * (1 - southFlat * 0.88) + (0.2 + seaEdge * 0.6) * (southFlat * 0.88);
   }
 
+  // Smoothly ramp hills/approaches down into Harbor, Airport, Raceway, and Stadium pads (zero cliff walls!)
+  const padBlend = landPadFlattenWeight(x, z);
+  if (padBlend.weight > 0) {
+    h = h * (1 - padBlend.weight) + padBlend.targetY * padBlend.weight;
+  }
+
   // Strictly flat inner downtown core so skyscrapers & streets align crisply
   if (distCenter < 1420 && waterChannel < 0.04) {
     h = 0.22;
+  }
+
+  // Smoothly carve river/bay/lake channels without 10m hard cliff walls at banks
+  if (waterChannel > 0.001) {
+    const bankCut = smoothstep(0.0, 0.24, waterChannel);
+    const bedDepth = smoothstep(0.08, 0.78, waterChannel);
+    const bedY = -0.15 - bedDepth * 6.2;
+    h = h * (1 - bankCut) + bedY * bankCut;
   }
 
   return Math.max(WATER_LEVEL - 9.0, h);
@@ -264,9 +312,11 @@ export function groundHeightAt(x: number, z: number): number {
  */
 export function roadDeckYAt(x: number, z: number): number {
   const g = groundHeightAt(x, z);
-  if (g >= WATER_LEVEL + 0.55) return g + 0.14;
-  const bridgeBlend = smoothstep(WATER_LEVEL + 0.55, WATER_LEVEL - 0.85, g);
-  const deckY = WATER_LEVEL + 2.55;
+  const deckY = WATER_LEVEL + 3.15;
+  if (g >= deckY) return g + 0.14;
+  if (g >= WATER_LEVEL + 2.15) return g + 0.14;
+  // Wide smooth arch ramp from dry shore up over waterways for gentle drivable bridge slopes
+  const bridgeBlend = smoothstep(WATER_LEVEL + 2.15, WATER_LEVEL - 1.6, g);
   return g * (1 - bridgeBlend) + deckY * bridgeBlend + 0.14;
 }
 

@@ -129,15 +129,22 @@ export class RoadNetwork {
 
     for (let x = cxMin; x <= cxMax; x += 250) {
       for (let z = czMin; z < czMax; z += 250) {
-        // Leave clean stadium oval pad at (-950, 1250)
-        if (Math.hypot(x + 950, z + 125 - 1250) < 165) continue;
+        // Leave clean stadium oval pad at (-950, 1250) with no dangling stub at (-1000, 1250)
+        if (Math.hypot(x + 950, z + 125 - 1250) < 185) continue;
+        // Split (-250, -250)->(-250, 0) at diagonal intersection (-250, -125)
+        if (x === -250 && z === -250) {
+          this.addEdge(-250, -250, -250, -125, 10.5, 2, 'street', false, true);
+          this.addEdge(-250, -125, -250, 0, 10.5, 2, 'street', true, true);
+          continue;
+        }
         const isMain = x % 500 === 0;
         this.addEdge(x, z, x, z + 250, isMain ? 16 : 10.5, isMain ? 4 : 2, isMain ? 'arterial' : 'street', isMain, isMain);
       }
     }
     for (let z = czMin; z <= czMax; z += 250) {
       for (let x = cxMin; x < cxMax; x += 250) {
-        if (Math.hypot(x + 125 + 950, z - 1250) < 165) continue;
+        // Exclude both segments touching (-1000, 1250) so no dangling stub pokes into the stadium wall
+        if (Math.hypot(x + 125 + 950, z - 1250) < 185) continue;
         const isMain = z % 500 === 0;
         this.addEdge(x, z, x + 250, z, isMain ? 16 : 10.5, isMain ? 4 : 2, isMain ? 'arterial' : 'street', isMain, isMain);
       }
@@ -149,6 +156,7 @@ export class RoadNetwork {
         { x: -1500, z: -1250 },
         { x: -1000, z: -750 },
         { x: -500, z: -250 },
+        { x: -250, z: -125 },
         { x: 0, z: 0 },
       ],
       18,

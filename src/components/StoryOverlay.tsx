@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FastForward, Loader2, Volume2, VolumeX } from 'lucide-react';
 import { OPENING_STORY_BEATS } from '../game/systems/voiceover';
 import { VoiceEmotion, VoiceRole, VoiceStateHud } from '../game/types';
@@ -21,8 +21,8 @@ interface StoryOverlayProps {
 
 /**
  * Skippable Turkish Story-Narrated Opening Briefing.
- * Synchronizes editorial subtitles with the upgraded spatial Turkish dubbing system
- * (Gemini neural TTS WAV via /api/tts with automatic Turkish SpeechSynthesis/text fallback).
+ * Waits for each beat's full dubbing playback to complete before advancing,
+ * never chopping sentences mid-speech during TTS synthesis or narration.
  */
 export function StoryOverlay({
   muted,
@@ -35,51 +35,135 @@ export function StoryOverlay({
 }: StoryOverlayProps) {
   const [beatIdx, setBeatIdx] = useState(0);
   const beat = OPENING_STORY_BEATS[beatIdx];
-  const advancedRef = useRef(false);
 
-  const advanceBeat = () => {
+  const advancedRef = useRef(false);
+  const beatStartedAtRef = useRef(0);
+  const sawActiveVoiceRef = useRef(false);
+  const lastActivityRef = useRef(0);
+  const lastProgressRef = useRef(-1);
+  const pauseTimerRef = useRef<number | null>(null);
+
+  const onSpeakBeatRef = useRef(onSpeakBeat);
+  onSpeakBeatRef.current = onSpeakBeat;
+  const onStopVoiceRef = useRef(onStopVoice);
+  onStopVoiceRef.current = onStopVoice;
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const voiceEnabledRef = useRef(voiceEnabled);
+  voiceEnabledRef.current = voiceEnabled;
+  const beatIdxRef = useRef(beatIdx);
+  beatIdxRef.current = beatIdx;
+
+  const clearPauseTimer = useCallback(() => {
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+  }, []);
+
+  const advanceBeat = useCallback(() => {
     if (advancedRef.current) return;
     advancedRef.current = true;
-    if (beatIdx + 1 >= OPENING_STORY_BEATS.length) {
-      onStopVoice();
-      onFinish();
+    clearPauseTimer();
+    const cur = beatIdxRef.current;
+    if (cur + 1 >= OPENING_STORY_BEATS.length) {
+      onStopVoiceRef.current();
+      onFinishRef.current();
     } else {
-      setBeatIdx((i) => i + 1);
+      setBeatIdx(cur + 1);
     }
-  };
+  }, [clearPauseTimer]);
 
+  // Start speaking current beat (or reading timer when muted/voice off)
   useEffect(() => {
     advancedRef.current = false;
+    sawActiveVoiceRef.current = false;
+    lastProgressRef.current = -1;
+    const now = performance.now();
+    beatStartedAtRef.current = now;
+    lastActivityRef.current = now;
+    clearPauseTimer();
+
     if (!beat) {
-      onStopVoice();
-      onFinish();
+      onStopVoiceRef.current();
+      onFinishRef.current();
       return;
     }
 
-    let pauseTimer: number | null = null;
-    if (!muted && voiceEnabled) {
-      onSpeakBeat(beat.text, beat.speaker, beat.role, beat.emotion, () => {
-        pauseTimer = window.setTimeout(advanceBeat, 420);
+    if (!mutedRef.current && voiceEnabledRef.current) {
+      onSpeakBeatRef.current(beat.text, beat.speaker, beat.role, beat.emotion, () => {
+        if (advancedRef.current) return;
+        clearPauseTimer();
+        // Comfortable natural pause between story chapters after narration completes
+        pauseTimerRef.current = window.setTimeout(advanceBeat, 700);
       });
+      return () => {
+        clearPauseTimer();
+      };
     }
 
-    // Hard safety fallback timer so opening never stalls even if audio takes too long
-    const fallbackMs = Math.max(beat.durationMs + 2500, 7500);
-    const safetyTimer = window.setTimeout(() => {
-      advanceBeat();
-    }, !muted && voiceEnabled ? fallbackMs : beat.durationMs);
-
+    // Muted or voice disabled: comfortable full reading window
+    pauseTimerRef.current = window.setTimeout(advanceBeat, beat.durationMs);
     return () => {
-      if (pauseTimer !== null) window.clearTimeout(pauseTimer);
-      window.clearTimeout(safetyTimer);
+      clearPauseTimer();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [beatIdx]);
+  }, [beat, beatIdx, advanceBeat, clearPauseTimer]);
+
+  // Track real playback activity so the stall watchdog never interrupts live speech
+  useEffect(() => {
+    if (voiceState.channel === 'story' && (voiceState.status === 'loading' || voiceState.status === 'speaking')) {
+      sawActiveVoiceRef.current = true;
+      if (voiceState.status === 'loading' || voiceState.progress !== lastProgressRef.current) {
+        lastProgressRef.current = voiceState.progress;
+        lastActivityRef.current = performance.now();
+      }
+    }
+  }, [voiceState.channel, voiceState.status, voiceState.progress]);
+
+  // Stall-only recovery watchdog: never interrupts active narration or TTS loading
+  useEffect(() => {
+    if (!beat) return;
+    if (muted || !voiceEnabled) return;
+
+    const id = window.setInterval(() => {
+      if (advancedRef.current || pauseTimerRef.current !== null) return;
+      const now = performance.now();
+      const sinceStart = now - beatStartedAtRef.current;
+      const sinceActivity = now - lastActivityRef.current;
+      const storyActive =
+        voiceState.channel === 'story' && (voiceState.status === 'loading' || voiceState.status === 'speaking');
+
+      // Wait patiently while story TTS is loading or speaking (only recover if completely frozen for 25s)
+      if (storyActive) {
+        if (sinceActivity > 25_000) advanceBeat();
+        return;
+      }
+
+      // Audio finished cleanly but callback was missed, or voice system stayed idle unexpectedly
+      const idleGraceMs = sawActiveVoiceRef.current ? 1800 : Math.max(beat.durationMs + 4000, 12_000);
+      if (sinceStart > idleGraceMs && sinceActivity > (sawActiveVoiceRef.current ? 1600 : 8000)) {
+        advanceBeat();
+      }
+    }, 350);
+
+    return () => window.clearInterval(id);
+  }, [beat, beatIdx, muted, voiceEnabled, voiceState.channel, voiceState.status, advanceBeat]);
+
+  // If user toggles mute/voice-off mid-chapter, let them finish reading before advancing
+  useEffect(() => {
+    if (!beat || advancedRef.current) return;
+    if ((muted || !voiceEnabled) && pauseTimerRef.current === null) {
+      pauseTimerRef.current = window.setTimeout(advanceBeat, beat.durationMs);
+    }
+  }, [muted, voiceEnabled, beat, advanceBeat]);
 
   if (!beat) return null;
 
   const isLoading = !muted && voiceEnabled && voiceState.status === 'loading' && voiceState.channel === 'story';
   const isSpeaking = !muted && voiceEnabled && voiceState.status === 'speaking' && voiceState.channel === 'story';
+  const activeBarPct = isSpeaking ? Math.max(4, Math.min(100, Math.round(voiceState.progress * 100))) : isLoading ? 18 : 100;
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-center">
@@ -104,6 +188,7 @@ export function StoryOverlay({
 
           <button
             onClick={() => {
+              clearPauseTimer();
               onStopVoice();
               onFinish();
             }}
@@ -127,13 +212,14 @@ export function StoryOverlay({
               className="h-1 flex-1 rounded-full bg-white/15 overflow-hidden"
             >
               <div
-                className={`h-full rounded-full transition-all duration-500 ${
+                className={`h-full rounded-full transition-all duration-300 ${
                   i < beatIdx
-                    ? 'w-full bg-red-500'
+                    ? 'bg-red-500'
                     : i === beatIdx
-                      ? 'w-full bg-amber-400'
-                      : 'w-0'
+                      ? 'bg-amber-400'
+                      : 'bg-transparent'
                 }`}
+                style={{ width: i < beatIdx ? '100%' : i === beatIdx ? `${activeBarPct}%` : '0%' }}
               />
             </div>
           ))}

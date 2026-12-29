@@ -137,7 +137,7 @@ function sanitizeText(raw: unknown): string {
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 360);
+    .slice(0, 800);
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -159,7 +159,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '8kb' }));
+  app.use(express.json({ limit: '12kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, ttsConfigured: Boolean(audioAi) });
@@ -203,7 +203,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const style = `${ROLE_STYLE[role] || ROLE_STYLE.citizen_m}. Emotion: ${EMOTION_STYLE[emotion] || EMOTION_STYLE.neutral}. Speak strictly in natural Istanbul Turkish with crisp pronunciation and realistic pauses.`;
+    const style = `${ROLE_STYLE[role] || ROLE_STYLE.citizen_m}. Emotion: ${EMOTION_STYLE[emotion] || EMOTION_STYLE.neutral}. Speak strictly in natural Istanbul Turkish with crisp pronunciation and realistic pauses. Read the entire text completely from start to finish without omitting or cutting off any word.`;
 
     try {
       const interaction = (await withTimeout(
@@ -222,7 +222,7 @@ async function startServer(): Promise<void> {
           },
           store: false,
         } as Parameters<typeof audioAi.interactions.create>[0]),
-        10_000
+        15_000
       )) as unknown as { output_audio?: { data?: string; mime_type?: string } };
 
       const base64Audio = interaction?.output_audio?.data;
