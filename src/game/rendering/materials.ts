@@ -1,16 +1,27 @@
 import * as THREE from 'three';
 import {
+  createAsphaltBumpTexture,
   createAsphaltTexture,
+  createAtmFrontTexture,
   createBillboardTexture,
   createCommercialTextures,
   createContactShadowTexture,
+  createCorrugatedBumpTexture,
   createCrosswalkTexture,
+  createGasPricePylonTexture,
+  createGlassMullionBumpTexture,
   createGlassTowerTextures,
   createHelipadTexture,
+  createHighwayGantryTexture,
+  createHospitalCrossTexture,
   createIndustrialTexture,
+  createParkingSignTexture,
   createResidentialTextures,
   createRunwayTexture,
+  createSidewalkBumpTexture,
   createSidewalkTexture,
+  createSignTexture,
+  createSpeedSignTexture,
   createStorefrontTexture,
 } from './textures';
 
@@ -68,23 +79,54 @@ export class MaterialLibrary {
   public readonly palmLeafMat: THREE.MeshStandardMaterial;
   public readonly helipadMat: THREE.MeshStandardMaterial;
   public readonly umbrellaMat: THREE.MeshStandardMaterial;
+  public readonly hospitalWallMat: THREE.MeshStandardMaterial;
+  public readonly hospitalSignMat: THREE.MeshStandardMaterial;
+  public readonly hospitalCrossMat: THREE.MeshStandardMaterial;
+  public readonly policeSignMat: THREE.MeshStandardMaterial;
+  public readonly fireBrickMat: THREE.MeshStandardMaterial;
+  public readonly fireSignMat: THREE.MeshStandardMaterial;
+  public readonly gasSignMat: THREE.MeshStandardMaterial;
+  public readonly gasPylonMat: THREE.MeshStandardMaterial;
+  public readonly supermarketSignMat: THREE.MeshStandardMaterial;
+  public readonly mallSignMat: THREE.MeshStandardMaterial;
+  public readonly cafeSignMat: THREE.MeshStandardMaterial;
+  public readonly dealerSignMat: THREE.MeshStandardMaterial;
+  public readonly parkingSignMat: THREE.MeshStandardMaterial;
+  public readonly atmFrontMat: THREE.MeshStandardMaterial;
+  public readonly speed50Mat: THREE.MeshStandardMaterial;
+  public readonly speed80Mat: THREE.MeshStandardMaterial;
+  public readonly gantrySignMats: THREE.MeshStandardMaterial[] = [];
+  public readonly barrierOrangeMat: THREE.MeshStandardMaterial;
+  public readonly trashBinMat: THREE.MeshStandardMaterial;
+  public readonly neonBlueMat: THREE.MeshStandardMaterial;
+  public readonly neonGreenMat: THREE.MeshStandardMaterial;
+  public readonly waterUniforms = { uTime: { value: 0 } };
 
   private readonly nightEmissiveMats: THREE.MeshStandardMaterial[] = [];
   private readonly wetRoadMats: THREE.MeshStandardMaterial[] = [];
   private readonly texturesToDispose: THREE.Texture[] = [];
 
   constructor(maxAnisotropy: number) {
-    // 4 Glass Skyscraper variants
+    const glassBump = createGlassMullionBumpTexture(maxAnisotropy);
+    const asphaltBump = createAsphaltBumpTexture(maxAnisotropy);
+    const sidewalkBump = createSidewalkBumpTexture(maxAnisotropy);
+    const indBump = createCorrugatedBumpTexture(maxAnisotropy);
+    this.texturesToDispose.push(glassBump, asphaltBump, sidewalkBump, indBump);
+
+    // 4 Glass Skyscraper variants with crisp mullion bump relief & env reflections
     for (let i = 0; i < 4; i++) {
       const set = createGlassTowerTextures(maxAnisotropy, i + 1);
       this.texturesToDispose.push(set.map, set.emissiveMap);
       const mat = new THREE.MeshStandardMaterial({
         map: set.map,
+        bumpMap: glassBump,
+        bumpScale: 0.14,
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffdfa8),
         emissiveIntensity: 0.12,
-        roughness: 0.18 + i * 0.04,
-        metalness: 0.72,
+        roughness: 0.16 + i * 0.04,
+        metalness: 0.76,
+        envMapIntensity: 1.25,
       });
       this.glassTowers.push(mat);
       this.nightEmissiveMats.push(mat);
@@ -144,8 +186,10 @@ export class MaterialLibrary {
     this.texturesToDispose.push(indTex);
     this.industrialMat = new THREE.MeshStandardMaterial({
       map: indTex,
-      roughness: 0.72,
-      metalness: 0.45,
+      bumpMap: indBump,
+      bumpScale: 0.22,
+      roughness: 0.68,
+      metalness: 0.48,
     });
 
     this.roofMat = new THREE.MeshStandardMaterial({
@@ -175,6 +219,8 @@ export class MaterialLibrary {
 
     this.asphaltStreet = new THREE.MeshStandardMaterial({
       map: streetTex,
+      bumpMap: asphaltBump,
+      bumpScale: 0.08,
       roughness: 0.84,
       metalness: 0.06,
       polygonOffset: true,
@@ -183,6 +229,8 @@ export class MaterialLibrary {
     });
     this.asphaltArterial = new THREE.MeshStandardMaterial({
       map: arterialTex,
+      bumpMap: asphaltBump,
+      bumpScale: 0.08,
       roughness: 0.82,
       metalness: 0.08,
       polygonOffset: true,
@@ -191,16 +239,20 @@ export class MaterialLibrary {
     });
     this.asphaltHighway = new THREE.MeshStandardMaterial({
       map: hwyTex,
-      roughness: 0.8,
-      metalness: 0.08,
+      bumpMap: asphaltBump,
+      bumpScale: 0.07,
+      roughness: 0.78,
+      metalness: 0.09,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
     this.asphaltRace = new THREE.MeshStandardMaterial({
       map: arterialTex,
+      bumpMap: asphaltBump,
+      bumpScale: 0.06,
       color: 0x8e929b,
-      roughness: 0.78,
+      roughness: 0.76,
       metalness: 0.08,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -208,7 +260,9 @@ export class MaterialLibrary {
     });
     this.runwayMat = new THREE.MeshStandardMaterial({
       map: runwayTex,
-      roughness: 0.86,
+      bumpMap: asphaltBump,
+      bumpScale: 0.07,
+      roughness: 0.85,
       metalness: 0.05,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -224,6 +278,8 @@ export class MaterialLibrary {
 
     this.sidewalkMat = new THREE.MeshStandardMaterial({
       map: sideTex,
+      bumpMap: sidewalkBump,
+      bumpScale: 0.12,
       roughness: 0.9,
       metalness: 0.04,
       polygonOffset: true,
@@ -280,12 +336,29 @@ export class MaterialLibrary {
     });
 
     this.waterMat = new THREE.MeshStandardMaterial({
-      color: 0x133247,
-      roughness: 0.14,
-      metalness: 0.65,
+      color: 0x0e4766,
+      roughness: 0.12,
+      metalness: 0.72,
+      envMapIntensity: 1.4,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.88,
     });
+    // Animated subtle PBR water ripples (zero extra render pass, mobile-friendly)
+    this.waterMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.waterUniforms.uTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nuniform float uTime;\nvarying vec3 vWorldPosW;`)
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>\nvec4 wpW = modelMatrix * vec4(transformed, 1.0);\nvWorldPosW = wpW.xyz;\ntransformed.y += sin(wpW.x * 0.025 + uTime * 1.1) * 0.14 + cos(wpW.z * 0.031 - uTime * 0.9) * 0.11;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform float uTime;\nvarying vec3 vWorldPosW;`)
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>\nfloat wShimmer = sin(vWorldPosW.x * 0.09 + uTime * 1.6) * cos(vWorldPosW.z * 0.11 - uTime * 1.3);\ndiffuseColor.rgb += vec3(0.03, 0.08, 0.11) * max(0.0, wShimmer);`
+        );
+    };
 
     this.billboardMat = new THREE.MeshStandardMaterial({
       color: 0x161920,
@@ -400,8 +473,8 @@ export class MaterialLibrary {
       metalness: 0.55,
     });
 
-    // 4 Illuminated Ground-Floor Storefronts (huge eye-level GTA street upgrade!)
-    for (let i = 0; i < 4; i++) {
+    // 8 Illuminated Ground-Floor Storefronts (Market, Moda, Kafe, Banka, Kulüp, Fırın, Eczane, Restoran)
+    for (let i = 0; i < 8; i++) {
       const set = createStorefrontTexture(maxAnisotropy, i);
       this.texturesToDispose.push(set.map, set.emissiveMap);
       const mat = new THREE.MeshStandardMaterial({
@@ -471,27 +544,155 @@ export class MaterialLibrary {
       roughness: 0.82,
       side: THREE.DoubleSide,
     });
+
+    // Civic Infrastructure & Realistic Turkish Signage Materials
+    this.hospitalWallMat = new THREE.MeshStandardMaterial({
+      color: 0xe6ebf0,
+      roughness: 0.62,
+      metalness: 0.08,
+    });
+    this.fireBrickMat = new THREE.MeshStandardMaterial({
+      color: 0x7f2622,
+      roughness: 0.86,
+      metalness: 0.05,
+    });
+
+    const makeLitSign = (tex: THREE.CanvasTexture, baseIntensity = 0.28) => {
+      this.texturesToDispose.push(tex);
+      const m = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: baseIntensity,
+        roughness: 0.35,
+        metalness: 0.15,
+      });
+      this.nightEmissiveMats.push(m);
+      return m;
+    };
+
+    this.hospitalSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'HASTANE', 'ACİL SERVİS · 24 SAAT', '#f8fafc', '#dc2626', '#111827'),
+      0.34
+    );
+    this.hospitalCrossMat = makeLitSign(createHospitalCrossTexture(maxAnisotropy), 0.38);
+    this.policeSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'POLİS', 'EMNİYET MÜDÜRLÜĞÜ', '#0f2942', '#2563eb'),
+      0.34
+    );
+    this.fireSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'İTFAİYE', 'MERKEZ İSTASYONU', '#7f1d1d', '#f59e0b'),
+      0.3
+    );
+    this.gasSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'PETROL 24/7', 'AKARYAKIT & MARKET', '#0f172a', '#dc2626'),
+      0.42
+    );
+    this.gasPylonMat = makeLitSign(createGasPricePylonTexture(maxAnisotropy), 0.45);
+    this.supermarketSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'SÜPERMARKET', 'TAZE & UCUZ · AÇIK', '#14532d', '#22c55e'),
+      0.32
+    );
+    this.mallSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'METROPOL AVM', 'ALIŞVERİŞ & YAŞAM', '#1e1b4b', '#6366f1'),
+      0.36
+    );
+    this.cafeSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'KAFE & RESTORAN', 'ESPRESSO · MUTFAK', '#3b1f0e', '#d97706'),
+      0.38
+    );
+    this.dealerSignMat = makeLitSign(
+      createSignTexture(maxAnisotropy, 'KORSAN AUTO', 'LÜKS OTO GALERİ', '#111827', '#dc2626'),
+      0.38
+    );
+    this.parkingSignMat = makeLitSign(createParkingSignTexture(maxAnisotropy), 0.35);
+    this.atmFrontMat = makeLitSign(createAtmFrontTexture(maxAnisotropy), 0.48);
+
+    const sp50 = createSpeedSignTexture(maxAnisotropy, '50');
+    const sp80 = createSpeedSignTexture(maxAnisotropy, '80');
+    this.texturesToDispose.push(sp50, sp80);
+    this.speed50Mat = new THREE.MeshStandardMaterial({
+      map: sp50,
+      transparent: true,
+      roughness: 0.45,
+      side: THREE.DoubleSide,
+    });
+    this.speed80Mat = new THREE.MeshStandardMaterial({
+      map: sp80,
+      transparent: true,
+      roughness: 0.45,
+      side: THREE.DoubleSide,
+    });
+
+    const gantryDefs: Array<[string, string, string]> = [
+      ['HAVALİMANI', 'MERKEZ', 'YARIŞ PİSTİ'],
+      ['LİMAN', 'GÜNEY PLAJI', 'DEPO'],
+      ['KIZIL KANYON', 'KRATER GÖLÜ', 'ORMAN'],
+    ];
+    for (const [l, c, r] of gantryDefs) {
+      const gTex = createHighwayGantryTexture(maxAnisotropy, l, c, r);
+      this.texturesToDispose.push(gTex);
+      this.gantrySignMats.push(
+        new THREE.MeshStandardMaterial({
+          map: gTex,
+          roughness: 0.42,
+          metalness: 0.15,
+          emissiveMap: gTex,
+          emissive: new THREE.Color(0xdcfce7),
+          emissiveIntensity: 0.14,
+        })
+      );
+    }
+
+    this.barrierOrangeMat = new THREE.MeshStandardMaterial({
+      color: 0xea580c,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    this.trashBinMat = new THREE.MeshStandardMaterial({
+      color: 0x263238,
+      roughness: 0.56,
+      metalness: 0.52,
+    });
+    this.neonBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x3b82f6,
+      emissive: new THREE.Color(0x2563eb),
+      emissiveIntensity: 1.0,
+      roughness: 0.25,
+    });
+    this.neonGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: new THREE.Color(0x16a34a),
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
   }
 
-  public updateAtmosphere(nightFactor: number, wetness: number): void {
-    // Emissive facade windows glow warmly as dusk/night approaches
-    const winIntensity = 0.08 + nightFactor * 1.15;
+  public updateAtmosphere(nightFactor: number, wetness: number, elapsedSec = 0): void {
+    // Advance animated water ripple shader
+    this.waterUniforms.uTime.value = elapsedSec;
+
+    // Emissive facade windows & civic signage glow warmly as dusk/night approaches
+    const winIntensity = 0.12 + nightFactor * 1.15;
     for (let i = 0; i < this.nightEmissiveMats.length; i++) {
       this.nightEmissiveMats[i].emissiveIntensity = winIntensity;
     }
 
     // Streetlamp luminaires brighten strongly at night
-    this.lampBulbMat.emissiveIntensity = 0.15 + nightFactor * 2.4;
-    this.billboardAccentMat.emissiveIntensity = 0.2 + nightFactor * 0.9;
+    this.lampBulbMat.emissiveIntensity = 0.18 + nightFactor * 2.5;
+    this.billboardAccentMat.emissiveIntensity = 0.24 + nightFactor * 0.92;
+    this.neonBlueMat.emissiveIntensity = 0.45 + nightFactor * 1.3;
+    this.neonGreenMat.emissiveIntensity = 0.4 + nightFactor * 1.1;
 
     // Wet asphalt glistening during rain
     const rough = THREE.MathUtils.lerp(0.84, 0.16, wetness);
-    const metal = THREE.MathUtils.lerp(0.06, 0.32, wetness);
+    const metal = THREE.MathUtils.lerp(0.06, 0.34, wetness);
     for (let i = 0; i < this.wetRoadMats.length; i++) {
       this.wetRoadMats[i].roughness = rough;
       this.wetRoadMats[i].metalness = metal;
     }
-    this.sidewalkMat.roughness = THREE.MathUtils.lerp(0.9, 0.32, wetness);
+    this.sidewalkMat.roughness = THREE.MathUtils.lerp(0.9, 0.3, wetness);
+    this.waterMat.roughness = THREE.MathUtils.lerp(0.12, 0.06, wetness);
   }
 
   public updateTrafficLights(phase: number): void {
@@ -551,6 +752,27 @@ export class MaterialLibrary {
       this.palmLeafMat,
       this.helipadMat,
       this.umbrellaMat,
+      this.hospitalWallMat,
+      this.hospitalSignMat,
+      this.hospitalCrossMat,
+      this.policeSignMat,
+      this.fireBrickMat,
+      this.fireSignMat,
+      this.gasSignMat,
+      this.gasPylonMat,
+      this.supermarketSignMat,
+      this.mallSignMat,
+      this.cafeSignMat,
+      this.dealerSignMat,
+      this.parkingSignMat,
+      this.atmFrontMat,
+      this.speed50Mat,
+      this.speed80Mat,
+      ...this.gantrySignMats,
+      this.barrierOrangeMat,
+      this.trashBinMat,
+      this.neonBlueMat,
+      this.neonGreenMat,
     ];
     for (const m of allMats) m.dispose();
   }

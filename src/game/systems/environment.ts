@@ -15,6 +15,17 @@ export class EnvironmentSystem {
   private readonly rainPositions: Float32Array;
   private readonly maxRain = 2000;
   private readonly fog: THREE.Fog;
+  private readonly skyDome: THREE.Mesh;
+  private readonly skyUniforms: {
+    uZenith: { value: THREE.Color };
+    uHorizon: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uSunGlow: { value: number };
+  };
+  private readonly stars: THREE.Points;
+  private readonly starMat: THREE.PointsMaterial;
+  private readonly starGeo: THREE.BufferGeometry;
   private baseFogNear: number;
   private baseFogFar: number;
   private wetness = 0;
@@ -22,11 +33,11 @@ export class EnvironmentSystem {
   constructor(scene: THREE.Scene, config: GraphicsConfig) {
     this.baseFogNear = config.fogNear;
     this.baseFogFar = config.fogFar;
-    this.hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x2a2622, 0.75);
+    this.hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x352e27, 0.85);
     this.hemiLight.position.set(0, 200, 0);
     scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.0);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
     this.sunLight.castShadow = config.shadows;
     this.sunLight.shadow.mapSize.set(config.shadowMapSize, config.shadowMapSize);
     this.sunLight.shadow.camera.near = 20;
@@ -36,19 +47,91 @@ export class EnvironmentSystem {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.035;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
     // Cool rim backlight for dramatic silhouette separation
-    this.rimLight = new THREE.DirectionalLight(0x5b7fa6, 0.5);
+    this.rimLight = new THREE.DirectionalLight(0x6c96c2, 0.6);
     this.rimLight.position.set(-120, 80, -140);
     scene.add(this.rimLight);
 
-    this.fog = new THREE.Fog(0x1f2836, config.fogNear, config.fogFar);
+    this.fog = new THREE.Fog(0x7ca2c9, config.fogNear, config.fogFar);
     scene.fog = this.fog;
-    scene.background = new THREE.Color(0x1f2836);
+    scene.background = new THREE.Color(0x7ca2c9);
+
+    // Atmospheric Gradient Sky Dome (GTA V golden-coast & twilight sky with sun disk)
+    this.skyUniforms = {
+      uZenith: { value: new THREE.Color(0x1f5ca8) },
+      uHorizon: { value: new THREE.Color(0xaecbe8) },
+      uSunDir: { value: new THREE.Vector3(0.6, 0.4, 0.3).normalize() },
+      uSunColor: { value: new THREE.Color(0xfff4d6) },
+      uSunGlow: { value: 1.0 },
+    };
+    const skyGeo = new THREE.SphereGeometry(4200, 24, 16);
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenith;
+        uniform vec3 uHorizon;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunGlow;
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, 0.0, 1.0);
+          float band = pow(1.0 - h, 2.35);
+          vec3 col = mix(uZenith, uHorizon, band);
+          float sDot = max(0.0, dot(normalize(vWorldDir), normalize(uSunDir)));
+          float halo = pow(sDot, 12.0) * 0.42 * uSunGlow;
+          float disk = smoothstep(0.9965, 0.9992, sDot) * 1.45 * uSunGlow;
+          col += uSunColor * (halo + disk);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDome.frustumCulled = false;
+    this.skyDome.renderOrder = -10;
+    scene.add(this.skyDome);
+
+    // Subtle Starfield visible at dusk/night
+    this.starGeo = new THREE.BufferGeometry();
+    const starCount = 420;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(0.18 + Math.random() * 0.82); // upper hemisphere only
+      const r = 3800;
+      starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      starPos[i * 3 + 1] = Math.cos(phi) * r;
+      starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+    this.starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({
+      color: 0xe2e8f0,
+      size: 16,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    this.stars = new THREE.Points(this.starGeo, this.starMat);
+    this.stars.frustumCulled = false;
+    this.stars.renderOrder = -9;
+    scene.add(this.stars);
 
     // Rain particle system following player
     this.rainGeo = new THREE.BufferGeometry();
@@ -61,9 +144,9 @@ export class EnvironmentSystem {
     this.rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
     const rainMat = new THREE.PointsMaterial({
       color: 0xaec6df,
-      size: 0.32,
+      size: 0.34,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.58,
       depthWrite: false,
     });
     this.rainPoints = new THREE.Points(this.rainGeo, rainMat);
@@ -110,29 +193,45 @@ export class EnvironmentSystem {
     // Day / twilight / night factors
     const dayFactor = THREE.MathUtils.clamp((elev + 0.12) / 0.52, 0, 1);
     const sunsetFactor =
-      Math.max(0, 1 - Math.abs(elev - 0.06) / 0.24) * (weather === 'clear' ? 1 : 0.45);
+      Math.max(0, 1 - Math.abs(elev - 0.08) / 0.28) * (weather === 'clear' ? 1 : 0.42);
     const nightFactor = 1 - dayFactor;
 
-    const overcast = weather === 'cloudy' ? 0.55 : weather === 'rain' ? 0.85 : 0;
+    const overcast = weather === 'cloudy' ? 0.52 : weather === 'rain' ? 0.85 : 0;
 
-    // Sky & fog color blend
+    // Rich horizon & zenith sky gradient (GTA V sunny coast / sunset / neon night)
     _skyColor.setRGB(
-      THREE.MathUtils.lerp(0.04, 0.42, dayFactor) + sunsetFactor * 0.34,
-      THREE.MathUtils.lerp(0.05, 0.54, dayFactor) + sunsetFactor * 0.12,
-      THREE.MathUtils.lerp(0.09, 0.72, dayFactor) - sunsetFactor * 0.06
+      THREE.MathUtils.lerp(0.035, 0.46, dayFactor) + sunsetFactor * 0.42,
+      THREE.MathUtils.lerp(0.05, 0.62, dayFactor) + sunsetFactor * 0.12,
+      THREE.MathUtils.lerp(0.11, 0.8, dayFactor) - sunsetFactor * 0.16
     );
+    const zenith = this.skyUniforms.uZenith.value;
+    zenith.setRGB(
+      THREE.MathUtils.lerp(0.015, 0.12, dayFactor) + sunsetFactor * 0.14,
+      THREE.MathUtils.lerp(0.025, 0.34, dayFactor) + sunsetFactor * 0.02,
+      THREE.MathUtils.lerp(0.075, 0.68, dayFactor) - sunsetFactor * 0.14
+    );
+
     if (overcast > 0) {
-      const gray = THREE.MathUtils.lerp(0.07, 0.32, dayFactor);
-      _skyColor.lerp(new THREE.Color(gray, gray * 1.04, gray * 1.12), overcast * 0.72);
+      const gray = THREE.MathUtils.lerp(0.06, 0.36, dayFactor);
+      const ovCol = new THREE.Color(gray, gray * 1.04, gray * 1.12);
+      _skyColor.lerp(ovCol, overcast * 0.72);
+      zenith.lerp(ovCol.clone().multiplyScalar(0.75), overcast * 0.78);
     }
 
     (scene.background as THREE.Color).copy(_skyColor);
     this.fog.color.copy(_skyColor);
+    this.skyUniforms.uHorizon.value.copy(_skyColor);
+
+    // Keep sky dome & starfield centered on player camera region
+    this.skyDome.position.set(focusX, 0, focusZ);
+    this.stars.position.set(focusX, 0, focusZ);
+    this.starMat.opacity = Math.max(0, (nightFactor - 0.35) * 1.15) * (1 - overcast * 0.9);
+    this.stars.visible = this.starMat.opacity > 0.02;
 
     // Dynamic fog tightness in rain/overcast relative to selected graphics profile
-    const rainFogMul = weather === 'rain' ? 0.58 : weather === 'cloudy' ? 0.82 : 1.0;
-    this.fog.near = Math.max(80, this.baseFogNear * rainFogMul);
-    this.fog.far = Math.max(420, this.baseFogFar * rainFogMul);
+    const rainFogMul = weather === 'rain' ? 0.56 : weather === 'cloudy' ? 0.8 : 1.05;
+    this.fog.near = Math.max(85, this.baseFogNear * rainFogMul);
+    this.fog.far = Math.max(460, this.baseFogFar * rainFogMul);
 
     // Sun / moon directional light positioning snapped to shadow texel grid for shimmer-free shadows
     const lightElev = elev >= -0.05 ? Math.max(0.2, elev) : Math.max(0.25, -elev);
@@ -145,33 +244,37 @@ export class EnvironmentSystem {
     this.sunLight.position.set(lx, ly, lz);
     this.sunLight.target.position.set(snapX, focusY, snapZ);
 
+    this.skyUniforms.uSunDir.value.set(horiz, Math.max(-0.08, elev), 0.42).normalize();
+    this.skyUniforms.uSunGlow.value = (elev >= -0.05 ? 1.0 : 0.45) * (1 - overcast * 0.85);
+
     if (elev >= -0.05) {
       _sunColor.setRGB(
         1.0,
         THREE.MathUtils.lerp(0.62, 0.96, 1 - sunsetFactor),
-        THREE.MathUtils.lerp(0.42, 0.88, 1 - sunsetFactor)
+        THREE.MathUtils.lerp(0.38, 0.88, 1 - sunsetFactor)
       );
-      this.sunLight.intensity = THREE.MathUtils.lerp(0.75, 2.35, dayFactor) * (1 - overcast * 0.55);
+      this.sunLight.intensity = THREE.MathUtils.lerp(0.85, 2.55, dayFactor) * (1 - overcast * 0.52);
     } else {
       // Cool moonlight at night
-      _sunColor.setRGB(0.45, 0.58, 0.82);
-      this.sunLight.intensity = 0.65 * (1 - overcast * 0.35);
+      _sunColor.setRGB(0.5, 0.64, 0.9);
+      this.sunLight.intensity = 0.72 * (1 - overcast * 0.35);
     }
     this.sunLight.color.copy(_sunColor);
+    this.skyUniforms.uSunColor.value.copy(_sunColor);
 
     _hemiSky.setRGB(
-      THREE.MathUtils.lerp(0.11, 0.56, dayFactor) + sunsetFactor * 0.16,
-      THREE.MathUtils.lerp(0.14, 0.68, dayFactor),
-      THREE.MathUtils.lerp(0.24, 0.88, dayFactor)
+      THREE.MathUtils.lerp(0.12, 0.58, dayFactor) + sunsetFactor * 0.2,
+      THREE.MathUtils.lerp(0.15, 0.7, dayFactor),
+      THREE.MathUtils.lerp(0.26, 0.9, dayFactor)
     );
     _hemiGround.setRGB(
-      THREE.MathUtils.lerp(0.06, 0.18, dayFactor),
-      THREE.MathUtils.lerp(0.06, 0.17, dayFactor),
-      THREE.MathUtils.lerp(0.08, 0.16, dayFactor)
+      THREE.MathUtils.lerp(0.06, 0.22, dayFactor),
+      THREE.MathUtils.lerp(0.06, 0.2, dayFactor),
+      THREE.MathUtils.lerp(0.08, 0.17, dayFactor)
     );
     this.hemiLight.color.copy(_hemiSky);
     this.hemiLight.groundColor.copy(_hemiGround);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.55, 0.9, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.6, 0.95, dayFactor);
 
     // Smooth asphalt wetness accumulation / drying
     const targetWet = weather === 'rain' ? 1.0 : 0.0;
@@ -201,5 +304,9 @@ export class EnvironmentSystem {
   public dispose(): void {
     this.rainGeo.dispose();
     (this.rainPoints.material as THREE.Material).dispose();
+    this.skyDome.geometry.dispose();
+    (this.skyDome.material as THREE.Material).dispose();
+    this.starGeo.dispose();
+    this.starMat.dispose();
   }
 }

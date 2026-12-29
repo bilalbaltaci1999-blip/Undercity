@@ -77,25 +77,25 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
           }}
           onTouchEnd={resetStick}
           onTouchCancel={resetStick}
-          className="fixed left-5 bottom-6 z-20 w-28 h-28 rounded-full hud-panel flex items-center justify-center touch-none"
+          className="fixed left-4 bottom-4 sm:left-5 sm:bottom-6 z-20 w-24 h-24 sm:w-28 sm:h-28 rounded-full hud-panel flex items-center justify-center touch-none"
         >
           <div
-            className="w-12 h-12 rounded-full bg-red-600/80 border border-white/40"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-red-600/80 border border-white/40"
             style={{ transform: `translate(${stick.x}px, ${stick.y}px)` }}
           />
         </div>
       ) : (
-        <div className="fixed left-5 bottom-6 z-20 flex gap-3 touch-none">
+        <div className="fixed left-4 bottom-4 sm:left-5 sm:bottom-6 z-20 flex gap-2.5 sm:gap-3 touch-none">
           <button
             onTouchStart={() => engine?.setTouchControl('left', true)}
             onTouchEnd={() => engine?.setTouchControl('left', false)}
             onMouseDown={() => engine?.setTouchControl('left', true)}
             onMouseUp={() => engine?.setTouchControl('left', false)}
             onMouseLeave={() => engine?.setTouchControl('left', false)}
-            className="w-16 h-16 rounded-md hud-panel flex items-center justify-center text-white active:bg-red-600/60"
+            className="w-14 h-14 sm:w-16 sm:h-16 rounded-md hud-panel flex items-center justify-center text-white active:bg-red-600/60"
             aria-label="Sol"
           >
-            <ArrowLeft className="w-7 h-7" />
+            <ArrowLeft className="w-6 h-6 sm:w-7 sm:h-7" />
           </button>
           <button
             onTouchStart={() => engine?.setTouchControl('right', true)}
@@ -103,16 +103,16 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
             onMouseDown={() => engine?.setTouchControl('right', true)}
             onMouseUp={() => engine?.setTouchControl('right', false)}
             onMouseLeave={() => engine?.setTouchControl('right', false)}
-            className="w-16 h-16 rounded-md hud-panel flex items-center justify-center text-white active:bg-red-600/60"
+            className="w-14 h-14 sm:w-16 sm:h-16 rounded-md hud-panel flex items-center justify-center text-white active:bg-red-600/60"
             aria-label="Sağ"
           >
-            <ArrowRight className="w-7 h-7" />
+            <ArrowRight className="w-6 h-6 sm:w-7 sm:h-7" />
           </button>
         </div>
       )}
 
       {/* Right Action Buttons */}
-      <div className="fixed right-5 bottom-6 z-20 flex flex-col items-end gap-2.5 touch-none">
+      <div className="fixed right-4 bottom-4 sm:right-5 sm:bottom-6 z-20 flex flex-col items-end gap-2 touch-none">
         <div className="flex gap-2">
           {(hasPrompt || inVehicle) && (
             <button

@@ -374,23 +374,35 @@ export function createStorefrontTexture(anisotropy: number, variant: number): Fa
   const [aC, aCtx] = makeCanvas(256, 128);
   const [eC, eCtx] = makeCanvas(256, 128);
 
-  const trims = ['#222730', '#2b2624', '#1f2832', '#2b2226'];
-  const fascia = ['#991b1b', '#1e3a5f', '#92400e', '#1f4e45'];
-  aCtx.fillStyle = trims[variant % trims.length];
+  const trims = ['#222730', '#2b2624', '#1f2832', '#2b2226', '#262b26', '#2a221d', '#1c2430', '#242428'];
+  const fascia = ['#991b1b', '#1e3a5f', '#92400e', '#1f4e45', '#4c1d95', '#b45309', '#0f766e', '#7f1d1d'];
+  const labels = ['MARKET', 'MODA', 'KAFE', 'BANKA', 'KULÜP', 'FIRIN', 'ECZANE', 'RESTORAN'];
+  const idx = variant % trims.length;
+  aCtx.fillStyle = trims[idx];
   aCtx.fillRect(0, 0, 256, 128);
   eCtx.fillStyle = '#000000';
   eCtx.fillRect(0, 0, 256, 128);
 
-  // Upper shop fascia sign band
-  aCtx.fillStyle = fascia[variant % fascia.length];
-  aCtx.fillRect(0, 8, 256, 22);
-  aCtx.fillStyle = 'rgba(255,255,255,0.82)';
-  aCtx.fillRect(16, 15, 76, 8);
-  aCtx.fillRect(112, 16, 52, 6);
-  eCtx.fillStyle = fascia[variant % fascia.length];
-  eCtx.globalAlpha = 0.55;
-  eCtx.fillRect(8, 10, 240, 18);
+  // Upper shop fascia sign band with crisp readable storefront title
+  aCtx.fillStyle = fascia[idx];
+  aCtx.fillRect(0, 8, 256, 24);
+  aCtx.fillStyle = 'rgba(248,250,252,0.92)';
+  aCtx.font = 'bold 14px system-ui, sans-serif';
+  aCtx.textAlign = 'center';
+  aCtx.textBaseline = 'middle';
+  aCtx.fillText(labels[idx], 128, 20);
+  aCtx.textAlign = 'left';
+
+  eCtx.fillStyle = fascia[idx];
+  eCtx.globalAlpha = 0.62;
+  eCtx.fillRect(8, 10, 240, 20);
   eCtx.globalAlpha = 1;
+  eCtx.fillStyle = '#ffffff';
+  eCtx.font = 'bold 14px system-ui, sans-serif';
+  eCtx.textAlign = 'center';
+  eCtx.textBaseline = 'middle';
+  eCtx.fillText(labels[idx], 128, 20);
+  eCtx.textAlign = 'left';
 
   // 3 wide display windows & entrance door
   const bays = [10, 92, 174];
@@ -398,21 +410,30 @@ export function createStorefrontTexture(anisotropy: number, variant: number): Fa
     const x = bays[i];
     const w = 72;
     const isDoor = i === 1;
-    // Warm lit shop interior
     const grad = aCtx.createLinearGradient(x, 38, x, 122);
     if (isDoor) {
       grad.addColorStop(0, '#364454');
       grad.addColorStop(1, '#1a2028');
     } else {
-      grad.addColorStop(0, '#6a5b48');
+      grad.addColorStop(0, '#786650');
       grad.addColorStop(0.55, '#3b3733');
       grad.addColorStop(1, '#1d1f24');
     }
     aCtx.fillStyle = grad;
     aCtx.fillRect(x, 38, w, 84);
 
+    // Interior shelf / silhouette hints so ground floors feel lived-in
+    if (!isDoor) {
+      aCtx.fillStyle = 'rgba(20,18,18,0.45)';
+      aCtx.fillRect(x + 8, 76, w - 16, 4);
+      aCtx.fillRect(x + 8, 96, w - 16, 4);
+      aCtx.fillStyle = 'rgba(255,232,188,0.22)';
+      aCtx.fillRect(x + 12, 46, 18, 26);
+      aCtx.fillRect(x + 38, 52, 22, 20);
+    }
+
     // Subtle glass sheen diagonal
-    aCtx.fillStyle = 'rgba(210,230,255,0.12)';
+    aCtx.fillStyle = 'rgba(210,230,255,0.14)';
     aCtx.beginPath();
     aCtx.moveTo(x + 8, 38);
     aCtx.lineTo(x + 28, 38);
@@ -432,7 +453,7 @@ export function createStorefrontTexture(anisotropy: number, variant: number): Fa
 
     // Night emissive glow inside windows
     eCtx.fillStyle = isDoor ? '#dbeafe' : '#ffcf86';
-    eCtx.globalAlpha = isDoor ? 0.38 : 0.72;
+    eCtx.globalAlpha = isDoor ? 0.36 : 0.72;
     eCtx.fillRect(x + 3, 41, w - 6, 78);
     eCtx.globalAlpha = 1;
   }
@@ -467,3 +488,259 @@ export function createHelipadTexture(anisotropy: number): THREE.CanvasTexture {
 
   return finalizeTexture(c, true, anisotropy, 1, 1);
 }
+
+/** Linear bump map for coarse mineral asphalt grain & tire tracks. */
+export function createAsphaltBumpTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4200; i++) {
+    const x = (i * 97 + (i % 7) * 13) % 256;
+    const y = (i * 151 + (i % 5) * 17) % 256;
+    const v = 96 + ((i * 37) % 68);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  // Faint seam cracks
+  ctx.strokeStyle = '#4a4a4a';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(32, 0);
+  ctx.lineTo(38, 110);
+  ctx.lineTo(30, 256);
+  ctx.stroke();
+  return finalizeTexture(c, false, anisotropy, 1, 1);
+}
+
+/** Linear bump map for crisp concrete sidewalk slab joints. */
+export function createSidewalkBumpTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 128);
+  ctx.fillStyle = '#a8a8a8';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#383838';
+  ctx.lineWidth = 3;
+  for (let x = 0; x <= 128; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 128);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 128; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(128, y);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 600; i++) {
+    const v = 135 + ((i * 29) % 50);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect((i * 47) % 128, (i * 71) % 128, 2, 2);
+  }
+  return finalizeTexture(c, false, anisotropy, 4, 4);
+}
+
+/** Linear bump map for recessed skyscraper curtain-wall mullions. */
+export function createGlassMullionBumpTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 128);
+  ctx.fillStyle = '#404040';
+  ctx.fillRect(0, 0, 128, 128);
+  const cols = 8;
+  const rows = 16;
+  const cw = 128 / cols;
+  const ch = 128 / rows;
+  ctx.fillStyle = '#d8d8d8';
+  for (let r = 0; r < rows; r++) {
+    ctx.fillRect(0, r * ch, 128, 2);
+  }
+  for (let col = 0; col < cols; col++) {
+    ctx.fillRect(col * cw, 0, 2, 128);
+  }
+  return finalizeTexture(c, false, anisotropy, 1, 2);
+}
+
+/** Linear bump map for corrugated industrial sheet metal. */
+export function createCorrugatedBumpTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 128);
+  for (let x = 0; x < 128; x++) {
+    const v = Math.round(128 + Math.sin((x / 8) * Math.PI * 2) * 85);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, 0, 1, 128);
+  }
+  return finalizeTexture(c, false, anisotropy, 2, 1);
+}
+
+/** Clean Turkish civic / business / highway sign texture. */
+export function createSignTexture(
+  anisotropy: number,
+  title: string,
+  subtitle: string,
+  bgHex: string,
+  accentHex: string,
+  textHex = '#f8fafc'
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 160);
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 512, 160);
+
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, 512, 14);
+  ctx.fillRect(0, 146, 512, 14);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 20, 496, 120);
+
+  ctx.fillStyle = textHex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = subtitle ? 'bold 54px system-ui, sans-serif' : 'bold 64px system-ui, sans-serif';
+  ctx.fillText(title, 256, subtitle ? 66 : 82);
+
+  if (subtitle) {
+    ctx.fillStyle = 'rgba(241,245,249,0.86)';
+    ctx.font = '600 24px system-ui, sans-serif';
+    ctx.fillText(subtitle, 256, 118);
+  }
+
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
+
+export function createGasPricePylonTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 384);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 256, 384);
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 0, 256, 92);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PETROL', 128, 48);
+
+  const rows: Array<[string, string, string]> = [
+    ['BENZİN', '44.80', '#22c55e'],
+    ['MOTORİN', '42.50', '#f59e0b'],
+    ['LPG', '25.90', '#38bdf8'],
+  ];
+  rows.forEach(([label, price, col], i) => {
+    const y = 114 + i * 84;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(16, y, 224, 68);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, 28, y + 34);
+    ctx.fillStyle = col;
+    ctx.font = 'bold 34px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(price, 228, y + 36);
+  });
+
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
+
+export function createHospitalCrossTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(192, 192);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 192, 192);
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(72, 24, 48, 144);
+  ctx.fillRect(24, 72, 144, 48);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 184, 184);
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
+
+export function createParkingSignTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(192, 192);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, 0, 192, 192);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, 168, 168);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 126px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('P', 96, 102);
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
+
+export function createAtmFrontTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 192);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, 128, 192);
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(0, 0, 128, 34);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('ATM', 64, 24);
+  // Glowing screen
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(18, 48, 92, 62);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillRect(28, 60, 48, 8);
+  ctx.fillRect(28, 76, 68, 6);
+  ctx.fillRect(28, 90, 38, 6);
+  // Keypad & slot
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(22, 124, 52, 46);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(84, 128, 24, 8);
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(86, 146, 20, 4);
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
+
+export function createSpeedSignTexture(anisotropy: number, speed: string): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 128);
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(64, 64, 58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.arc(64, 64, 51, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#111827';
+  ctx.font = 'bold 48px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(speed, 64, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = Math.min(anisotropy, 8);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createHighwayGantryTexture(
+  anisotropy: number,
+  left: string,
+  center: string,
+  right: string
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 128);
+  ctx.fillStyle = '#0f5132';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(6, 6, 500, 116);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 24px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`← ${left}`, 94, 54);
+  ctx.fillText(`↑ ${center}`, 256, 54);
+  ctx.fillText(`${right} →`, 418, 54);
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.font = '600 18px system-ui, sans-serif';
+  ctx.fillText('O-1', 94, 96);
+  ctx.fillText('M-1', 256, 96);
+  ctx.fillText('D-2', 418, 96);
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
+

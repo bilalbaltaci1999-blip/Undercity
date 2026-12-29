@@ -5,6 +5,11 @@ import { getDistrictAt } from './districts';
 import { RoadNetwork } from './roadNetwork';
 import { coastZAt, groundHeightAt, roadDeckYAt, terrainColorAt } from './terrain';
 import { CHUNK_SIZE, WATER_LEVEL, chunkCenter, mulberry32 } from './worldConfig';
+import {
+  addCivicLandmarksToChunk,
+  addHighwayGantrySign,
+  isNearCivicLandmark,
+} from './civicProps';
 
 export interface BuildingLot {
   wx: number;
@@ -144,6 +149,17 @@ const sharedRoofTankGeo = new THREE.CylinderGeometry(1.65, 1.65, 3.1, 10);
 sharedRoofTankGeo.translate(0, 1.55, 0);
 const sharedHelipadPlaneGeo = new THREE.PlaneGeometry(11, 11);
 sharedHelipadPlaneGeo.rotateX(-Math.PI / 2);
+
+const sharedTrashBinGeo = new THREE.CylinderGeometry(0.28, 0.24, 0.96, 8);
+sharedTrashBinGeo.translate(0, 0.48, 0);
+const sharedAtmBodyGeo = new THREE.BoxGeometry(0.92, 1.95, 0.65);
+sharedAtmBodyGeo.translate(0, 0.975, 0);
+const sharedAtmFaceGeo = new THREE.PlaneGeometry(0.76, 1.24);
+sharedAtmFaceGeo.translate(0, 1.18, 0.34);
+const sharedSignPostGeo = new THREE.CylinderGeometry(0.055, 0.065, 3.1, 6);
+sharedSignPostGeo.translate(0, 1.55, 0);
+const sharedSpeedDiscGeo = new THREE.CircleGeometry(0.46, 16);
+sharedSpeedDiscGeo.translate(0, 2.95, 0.06);
 
 function makeBuildingVariant(
   parent: THREE.Group,
@@ -478,6 +494,24 @@ function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX:
     beacon.scale.set(0.8, 8, 0.8);
     tower.add(beacon);
 
+    // Modern International Terminal Concourse & Hangar flanking Control Tower
+    const concourse = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    concourse.position.set(0, 0, -48);
+    concourse.scale.set(92, 14, 28);
+    const glassFront = new THREE.Mesh(sharedUnitBox, mats.glassTowers[1]);
+    glassFront.position.set(0, 2, -33.8);
+    glassFront.scale.set(82, 9.5, 0.5);
+    const terminalRoof = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    terminalRoof.position.set(0, 14, -48);
+    terminalRoof.scale.set(98, 1.4, 34);
+    const hangar = new THREE.Mesh(sharedUnitBox, mats.industrialMat);
+    hangar.position.set(-76, 0, -52);
+    hangar.scale.set(44, 16, 36);
+    const hangarRoof = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+    hangarRoof.position.set(-76, 16, -52);
+    hangarRoof.scale.set(45, 1.0, 37);
+    tower.add(concourse, glassFront, terminalRoof, hangar, hangarRoof);
+
     group.add(tower);
   }
 }
@@ -759,6 +793,7 @@ export function computeChunkBuildingLots(
       if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // Twin-runway Airport clearzone
       if (Math.hypot(wx + 2650, wz - 2660) < 180) continue; // SW Harbor piers clearzone
       if (Math.hypot(wx, wz + 12) < 52) continue; // Spawn plaza + obelisk monument
+      if (isNearCivicLandmark(wx, wz, 8)) continue; // Protect civic complexes (hospital, police, fire, gas, mall, etc.)
 
       const bw =
         district.zoneType === 'industrial' || district.zoneType === 'logistics'
@@ -857,6 +892,9 @@ export function buildChunk(
   const busStopTransforms: Array<{ x: number; y: number; z: number; rotY: number }> = [];
   const containerTransforms: Array<{ x: number; y: number; z: number; rotY: number; color: number }> = [];
   const umbrellaTransforms: Array<{ x: number; y: number; z: number; rotY: number; color: number }> = [];
+  const trashBinTransforms: Array<{ x: number; y: number; z: number }> = [];
+  const atmTransforms: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+  const speedSignTransforms: Array<{ x: number; y: number; z: number; rotY: number; fast: boolean }> = [];
 
   const palmZone =
     district.zoneType === 'beach' ||
@@ -1024,11 +1062,36 @@ export function buildChunk(
           const propOff = s.width * 0.5 + 2.45;
           const propSide = rng() > 0.5 ? 1 : -1;
 
-          // Fire hydrants near corners
+          // Fire hydrants & trash bins near corners
           if (rng() > 0.42) {
             const hx = mx + perpX * (s.width * 0.5 + 0.85) * -propSide + fx * 12 - center.x;
             const hz = mz + perpZ * (s.width * 0.5 + 0.85) * -propSide + fz * 12 - center.z;
             hydrantTransforms.push({ x: hx, y: my + 0.03, z: hz });
+          }
+          if (rng() > 0.36) {
+            trashBinTransforms.push({
+              x: mx + perpX * (s.width * 0.5 + 1.05) * propSide - fx * 11 - center.x,
+              y: my + 0.03,
+              z: mz + perpZ * (s.width * 0.5 + 1.05) * propSide - fz * 11 - center.z,
+            });
+          }
+
+          // Sidewalk ATM kiosks in commercial/core/mall/nightlife zones
+          if (
+            (district.zoneType === 'core' ||
+              district.zoneType === 'commercial' ||
+              district.zoneType === 'mall' ||
+              district.zoneType === 'nightlife' ||
+              district.zoneType === 'highrise') &&
+            k === 1 &&
+            rng() > 0.68
+          ) {
+            atmTransforms.push({
+              x: mx + perpX * (s.width * 0.5 + 2.65) * -propSide + fx * 5 - center.x,
+              y: my + 0.03,
+              z: mz + perpZ * (s.width * 0.5 + 2.65) * -propSide + fz * 5 - center.z,
+              rotY: angle + (propSide > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+            });
           }
 
           // Sidewalk planters & benches on main streets
@@ -1048,6 +1111,16 @@ export function buildChunk(
                 y: my + 0.03,
                 z: mz + perpZ * (s.width * 0.5 + 2.15) * -propSide - fz * 9 - center.z,
                 rotY: angle + (propSide > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+              });
+            }
+            // Speed limit sign (50 km/s urban)
+            if (k === 0 && rng() > 0.55) {
+              speedSignTransforms.push({
+                x: mx + perpX * (s.width * 0.5 + 1.0) * propSide + fx * 15 - center.x,
+                y: my + 0.03,
+                z: mz + perpZ * (s.width * 0.5 + 1.0) * propSide + fz * 15 - center.z,
+                rotY: angle,
+                fast: false,
               });
             }
             // Bus stop shelters occasionally along arterial & coastal roads
@@ -1146,6 +1219,28 @@ export function buildChunk(
             Math.floor(rng() * mats.billboardAdMats.length)
           );
         }
+        // Overhead green directional highway gantry sign & 80 km/s limit sign
+        if (!isBridge && k === 0 && rng() > 0.72) {
+          addHighwayGantrySign(
+            group,
+            mats,
+            mx - center.x,
+            my,
+            mz - center.z,
+            s.width,
+            angle,
+            Math.floor(rng() * mats.gantrySignMats.length)
+          );
+        }
+        if (k === 1 && rng() > 0.62) {
+          speedSignTransforms.push({
+            x: mx + perpX * (s.width * 0.5 + 1.4) - center.x,
+            y: my + 0.03,
+            z: mz + perpZ * (s.width * 0.5 + 1.4) - center.z,
+            rotY: angle,
+            fast: true,
+          });
+        }
       } else if (s.kind === 'race') {
         // Red & white apex kerbs along the raceway circuit edges
         const perpX = Math.cos(angle);
@@ -1185,9 +1280,10 @@ export function buildChunk(
     }
   }
 
-  // 3. Special Landmarks (Airport control tower, Marina piers/cranes, Raceway arch, Park pond, Stadium, Lighthouse, Obelisk)
+  // 3. Special Landmarks & Realistic Civic Infrastructure (Hospital, Police, Fire, Gas Stations, Mall, Supermarket, Parking Garage, Construction Site, Cafe, Dealership)
   addAirportLandmarks(group, mats, center.x, center.z);
   addSpecialDistrictLandmarks(group, mats, geometries, center.x, center.z);
+  addCivicLandmarksToChunk(group, mats, colliders, center.x, center.z);
 
   // 4. Deterministic Buildings — exact same footprints rendered on the real city map!
   const buildingLots = computeChunkBuildingLots(cx, cz, roads);
@@ -1230,6 +1326,7 @@ export function buildChunk(
     if (wy < WATER_LEVEL + 0.9 || wy > 74) continue;
     if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // twin-runway airport
     if (Math.hypot((wx - 3750) * 0.9, wz + 380) < 700) continue; // raceway tarmac
+    if (isNearCivicLandmark(wx, wz, 2)) continue; // civic complexes
     if (roads.isPointOnRoad(wx, wz, 5.5)) continue;
 
     // Skip inside any building collider
@@ -1607,6 +1704,81 @@ export function buildChunk(
     poles.computeBoundingSphere();
     tops.computeBoundingSphere();
     group.add(poles, tops);
+  }
+
+  // Build InstancedMesh for Urban Trash Bins
+  if (trashBinTransforms.length > 0) {
+    const bins = new THREE.InstancedMesh(sharedTrashBinGeo, mats.trashBinMat, trashBinTransforms.length);
+    for (let i = 0; i < trashBinTransforms.length; i++) {
+      const t = trashBinTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _quat.identity();
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      bins.setMatrixAt(i, _mat4);
+    }
+    bins.instanceMatrix.needsUpdate = true;
+    bins.computeBoundingSphere();
+    group.add(bins);
+  }
+
+  // Build InstancedMesh for Sidewalk ATM Kiosks
+  if (atmTransforms.length > 0) {
+    const bodies = new THREE.InstancedMesh(sharedAtmBodyGeo, mats.concreteDarkMat, atmTransforms.length);
+    const faces = new THREE.InstancedMesh(sharedAtmFaceGeo, mats.atmFrontMat, atmTransforms.length);
+    for (let i = 0; i < atmTransforms.length; i++) {
+      const t = atmTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      bodies.setMatrixAt(i, _mat4);
+      faces.setMatrixAt(i, _mat4);
+    }
+    bodies.instanceMatrix.needsUpdate = true;
+    faces.instanceMatrix.needsUpdate = true;
+    bodies.computeBoundingSphere();
+    faces.computeBoundingSphere();
+    group.add(bodies, faces);
+  }
+
+  // Build InstancedMesh for Speed Limit Road Signs (50 / 80 km/h)
+  if (speedSignTransforms.length > 0) {
+    const posts = new THREE.InstancedMesh(sharedSignPostGeo, mats.metalTrimMat, speedSignTransforms.length);
+    const s50 = speedSignTransforms.filter((s) => !s.fast);
+    const s80 = speedSignTransforms.filter((s) => s.fast);
+    for (let i = 0; i < speedSignTransforms.length; i++) {
+      const t = speedSignTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      posts.setMatrixAt(i, _mat4);
+    }
+    posts.instanceMatrix.needsUpdate = true;
+    posts.computeBoundingSphere();
+    group.add(posts);
+
+    const buildDiscs = (arr: typeof speedSignTransforms, mat: THREE.Material) => {
+      if (arr.length === 0) return;
+      const discs = new THREE.InstancedMesh(sharedSpeedDiscGeo, mat, arr.length);
+      for (let i = 0; i < arr.length; i++) {
+        const t = arr[i];
+        _pos.set(t.x, t.y, t.z);
+        _euler.set(0, t.rotY, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(1, 1, 1);
+        _mat4.compose(_pos, _quat, _scale);
+        discs.setMatrixAt(i, _mat4);
+      }
+      discs.instanceMatrix.needsUpdate = true;
+      discs.computeBoundingSphere();
+      group.add(discs);
+    };
+    buildDiscs(s50, mats.speed50Mat);
+    buildDiscs(s80, mats.speed80Mat);
   }
 
   return {

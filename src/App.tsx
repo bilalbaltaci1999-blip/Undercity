@@ -183,15 +183,15 @@ export default function App() {
       {hud.started && (
         <>
           {/* Top-Left: Real Minimap + District & Clock */}
-          <div className="fixed top-4 left-4 z-20 flex flex-col items-start gap-2 pointer-events-auto">
+          <div className="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-1.5 sm:gap-2 pointer-events-auto">
             <Minimap
               hud={hud}
               roads={engineRef.current?.world.roads ?? null}
               atlas={mapAtlas}
               onClick={() => setMapOpen(true)}
             />
-            <div className="hud-panel px-3 py-1.5 rounded max-w-[216px]">
-              <div className="font-display text-xs font-semibold text-white truncate">
+            <div className="hud-panel px-2.5 py-1 sm:px-3 sm:py-1.5 rounded max-w-[196px] sm:max-w-[216px]">
+              <div className="font-display text-[11px] sm:text-xs font-semibold text-white truncate">
                 {hud.districtName}
               </div>
               <div className="text-[10px] font-mono-num text-zinc-400 flex items-center gap-1.5">
@@ -204,9 +204,9 @@ export default function App() {
             </div>
 
             {hud.gpsTargetName && hud.gpsDistanceM !== null && (
-              <div className="hud-panel px-3 py-1.5 rounded flex items-center gap-2 text-[11px]">
+              <div className="hud-panel px-2.5 py-1 sm:px-3 sm:py-1.5 rounded flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px]">
                 <Navigation className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                <span className="text-zinc-200 truncate max-w-[125px]">{hud.gpsTargetName}</span>
+                <span className="text-zinc-200 truncate max-w-[105px] sm:max-w-[125px]">{hud.gpsTargetName}</span>
                 <span className="font-mono-num text-red-400 shrink-0">
                   {hud.gpsDistanceM > 999
                     ? `${(hud.gpsDistanceM / 1000).toFixed(1)} km`
@@ -222,7 +222,7 @@ export default function App() {
           </div>
 
           {/* Top-Right: Compact Functional Actions */}
-          <div className="fixed top-4 right-4 z-20 flex items-center gap-1.5">
+          <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex items-center gap-1.5">
             <button
               onClick={() => engineRef.current?.cycleCamera()}
               title="Kamera Modu (C)"
@@ -293,6 +293,20 @@ export default function App() {
               <div className="text-[11px] text-zinc-400 mt-1.5 truncate">
                 {hud.vehicleName} · {hud.vehicleSurface}
               </div>
+            </div>
+          )}
+
+          {/* Mobile Landscape Compact Center Speedometer (avoids overlapping pedals & steering) */}
+          {hud.inVehicle && touchOverride && (
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 hud-panel px-3 py-1.5 rounded flex items-baseline gap-2 pointer-events-none">
+              <span className="font-display text-2xl font-bold text-white font-mono-num leading-none">
+                {hud.speedKmh}
+              </span>
+              <span className="text-[10px] text-zinc-400">km/s</span>
+              <span className="text-zinc-600">·</span>
+              <span className="font-display text-sm font-bold text-red-500 leading-none">
+                {hud.gear}
+              </span>
             </div>
           )}
 

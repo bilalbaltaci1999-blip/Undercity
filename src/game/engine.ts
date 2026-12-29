@@ -232,12 +232,12 @@ export class UndercityEngine {
       { id: 'v-coupe-spawn', kind: 'coupe', x: -7, z: -2, h: Math.PI, color: 0xb91c1c },
       { id: 'v-moto-spawn', kind: 'moto', x: 7, z: -2, h: Math.PI, color: 0xdc2626 },
       { id: 'v-sedan-spawn', kind: 'sedan', x: -16, z: -18, h: Math.PI / 2, color: 0x3b4452 },
-      // Extra parked vehicles across dealership, airport, marina & raceway
-      { id: 'v-coupe-dealer', kind: 'coupe', x: -492, z: 985, h: 0.4, color: 0x1d2d4e },
-      { id: 'v-moto-dealer', kind: 'moto', x: -468, z: 988, h: -0.3, color: 0xdc2626 },
-      { id: 'v-coupe-race', kind: 'coupe', x: 3450, z: -1010, h: Math.PI / 2, color: 0xb91c1c },
-      { id: 'v-sedan-airport', kind: 'sedan', x: -2630, z: 2040, h: Math.PI / 2, color: 0x8f98a6 },
-      { id: 'v-moto-marina', kind: 'moto', x: 1665, z: 2740, h: 0, color: 0x9a4b26 },
+      // Extra parked vehicles across dealership, airport, SW harbor & east raceway
+      { id: 'v-coupe-dealer', kind: 'coupe', x: -382, z: 912, h: 0.4, color: 0x1d2d4e },
+      { id: 'v-moto-dealer', kind: 'moto', x: -362, z: 914, h: -0.3, color: 0xdc2626 },
+      { id: 'v-coupe-race', kind: 'coupe', x: 3610, z: -15, h: Math.PI / 2, color: 0xb91c1c },
+      { id: 'v-sedan-airport', kind: 'sedan', x: -3320, z: -492, h: Math.PI / 2, color: 0x8f98a6 },
+      { id: 'v-moto-marina', kind: 'moto', x: -2520, z: 2220, h: 0, color: 0x9a4b26 },
     ];
     for (const s of starter) {
       const v = new DrivableVehicle(s.id, s.kind, s.x, s.z, s.h, s.color, this.mats.contactShadowTex);
@@ -757,7 +757,7 @@ export class UndercityEngine {
     // Update sky, sun, fog, rain & wet asphalt
     const envState = this.env.update(dt, this.scene, this.timeOfDay, this.weather, fx, fy, fz);
     this.nightFactor = envState.nightFactor;
-    this.mats.updateAtmosphere(envState.nightFactor, envState.wetness);
+    this.mats.updateAtmosphere(envState.nightFactor, envState.wetness, now * 0.001);
 
     // Stream seamless chunks around player
     const streamKey = chunkKey(Math.floor(fx / 500), Math.floor(fz / 500));
