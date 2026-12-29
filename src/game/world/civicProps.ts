@@ -57,8 +57,12 @@ const unitBox = new THREE.BoxGeometry(1, 1, 1);
 unitBox.translate(0, 0.5, 0);
 const unitCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 10);
 unitCyl.translate(0, 0.5, 0);
+const mallDomeGeo = new THREE.SphereGeometry(0.5, 18, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
+const cafeUmbrellaGeo = new THREE.ConeGeometry(2.8, 0.85, 8, 1, true);
 const helipadPlane = new THREE.PlaneGeometry(14, 14);
 helipadPlane.rotateX(-Math.PI / 2);
+const crossPadPlane = new THREE.PlaneGeometry(10, 10);
+crossPadPlane.rotateX(-Math.PI / 2);
 
 function addBox(
   parent: THREE.Object3D,
@@ -100,8 +104,14 @@ function buildHospital(mats: MaterialLibrary): THREE.Group {
   addBox(g, mats.concreteDarkMat, -9.5, 0.25, 21, 0.9, 5.2, 0.9);
   addBox(g, mats.concreteDarkMat, 9.5, 0.25, 21, 0.9, 5.2, 0.9);
   addBox(g, mats.hospitalSignMat, 0, 5.8, 22.6, 15, 3.1, 0.45, false);
-  // Glowing rooftop red cross & helipad
-  addBox(g, mats.hospitalCrossMat, -18, 27.6, -4, 8, 8, 1.0, false);
+  // Illuminated flat rooftop red cross & helipad visible from street and air
+  const roofCross = new THREE.Mesh(crossPadPlane, mats.hospitalCrossMat);
+  roofCross.position.set(-18, 27.68, -4);
+  g.add(roofCross);
+  // Standing rooftop beacon pylon sign
+  addBox(g, mats.hospitalCrossMat, -18, 28.0, 7.6, 7.2, 6.2, 0.6, false);
+  addBox(g, mats.metalTrimMat, -21.2, 27.55, 7.6, 0.35, 1.0, 0.35, false);
+  addBox(g, mats.metalTrimMat, -14.8, 27.55, 7.6, 0.35, 1.0, 0.35, false);
   const pad = new THREE.Mesh(helipadPlane, mats.helipadMat);
   pad.position.set(14, 27.7, -4);
   g.add(pad);
@@ -220,11 +230,20 @@ function buildMall(mats: MaterialLibrary): THREE.Group {
   addBox(g, mats.storefronts[1], 0, 0.25, 18.2, 66, 5.2, 0.6, false);
   addBox(g, mats.storefronts[2], -36.2, 0.25, -4, 0.6, 5.2, 34, false);
   addBox(g, mats.roofMat, 0, 13.75, -4, 74, 1.1, 46);
-  // Central glowing skylight atrium dome
-  const domeGeo = new THREE.Mesh(unitCyl, mats.shelterGlassMat);
-  domeGeo.position.set(0, 14.8, -4);
-  domeGeo.scale.set(22, 4.2, 16);
-  g.add(domeGeo);
+  // Central glowing skylight atrium dome (true hemispherical glass dome + structural frame ring)
+  const domeRing = new THREE.Mesh(unitCyl, mats.metalTrimMat);
+  domeRing.position.set(0, 14.8, -4);
+  domeRing.scale.set(24.5, 0.9, 18.5);
+  const domeMesh = new THREE.Mesh(mallDomeGeo, mats.shelterGlassMat);
+  domeMesh.position.set(0, 15.2, -4);
+  domeMesh.scale.set(23.5, 8.2, 17.5);
+  const domeArchA = new THREE.Mesh(unitBox, mats.metalTrimMat);
+  domeArchA.position.set(0, 15.2, -4);
+  domeArchA.scale.set(0.55, 4.2, 17.6);
+  const domeArchB = new THREE.Mesh(unitBox, mats.metalTrimMat);
+  domeArchB.position.set(0, 15.2, -4);
+  domeArchB.scale.set(23.6, 4.2, 0.55);
+  g.add(domeRing, domeMesh, domeArchA, domeArchB);
   // Grand entrance archway & sign
   addBox(g, mats.concreteDarkMat, 0, 0.25, 21, 28, 10.5, 6);
   addBox(g, mats.glassTowers[0], 0, 0.25, 24.15, 20, 6.2, 0.4, false);
@@ -326,7 +345,7 @@ function buildCafeTerrace(mats: MaterialLibrary): THREE.Group {
   for (const ux of [-8, 0, 8]) {
     addBox(g, mats.metalTrimMat, ux, 0.49, 6.5, 0.14, 2.8, 0.14, false);
     const umb = new THREE.Mesh(
-      new THREE.ConeGeometry(2.8, 0.85, 8, 1, true),
+      cafeUmbrellaGeo,
       ux === 0 ? mats.kerbRedMat : mats.kerbWhiteMat
     );
     umb.position.set(ux, 3.25, 6.5);
@@ -394,8 +413,49 @@ export function addCivicLandmarksToChunk(
     const rot90 = Math.abs(Math.sin(lm.rotY)) > 0.7;
     const hw = rot90 ? lm.halfD : lm.halfW;
     const hd = rot90 ? lm.halfW : lm.halfD;
-    // Skip solid collider for gas station canopy so players can drive straight through pumps!
-    if (lm.kind !== 'gas') {
+    // Skip solid collider for gas station canopy so players can drive straight through pumps;
+    // keep cafe collider tight around main indoor building so players can stroll onto the outdoor terrace!
+    if (lm.kind === 'cafe') {
+      const cosR = Math.cos(lm.rotY);
+      const sinR = Math.sin(lm.rotY);
+      const ox = -6 * sinR;
+      const oz = -6 * cosR;
+      const chW = rot90 ? 7.2 : 14.2;
+      const chD = rot90 ? 14.2 : 7.2;
+      colliders.push({
+        minX: lm.x + ox - chW,
+        maxX: lm.x + ox + chW,
+        minZ: lm.z + oz - chD,
+        maxZ: lm.z + oz + chD,
+        maxY: wy + lm.height,
+      });
+    } else if (lm.kind === 'construction') {
+      const cosR = Math.cos(lm.rotY);
+      const sinR = Math.sin(lm.rotY);
+      for (const side of [-21.5, 21.5]) {
+        for (let bx = -26; bx <= 26; bx += 7) {
+          const wx = lm.x + bx * cosR + side * sinR;
+          const wz = lm.z - bx * sinR + side * cosR;
+          const bhw = rot90 ? 0.55 : 2.15;
+          const bhd = rot90 ? 2.15 : 0.55;
+          colliders.push({
+            minX: wx - bhw,
+            maxX: wx + bhw,
+            minZ: wz - bhd,
+            maxZ: wz + bhd,
+            maxY: wy + 1.5,
+          });
+        }
+      }
+      // Core building tower inside construction yard
+      colliders.push({
+        minX: lm.x - hw * 0.65,
+        maxX: lm.x + hw * 0.65,
+        minZ: lm.z - hd * 0.55,
+        maxZ: lm.z + hd * 0.55,
+        maxY: wy + lm.height,
+      });
+    } else if (lm.kind !== 'gas') {
       colliders.push({
         minX: lm.x - hw,
         maxX: lm.x + hw,

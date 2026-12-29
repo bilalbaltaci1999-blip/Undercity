@@ -253,7 +253,121 @@ export interface HudSnapshot {
   radioPlaying: boolean;
   radioStation: number;
   radioVolume: number;
+  appearance: CharacterAppearance;
 }
+
+export type OutfitPresetId =
+  | 'classic'
+  | 'obsidian'
+  | 'street_white'
+  | 'steel_blue'
+  | 'olive_tactical'
+  | 'copper_retro';
+
+export type AccentColorId = 'crimson' | 'gold' | 'ice' | 'emerald' | 'silver';
+
+export interface CharacterAppearance {
+  displayName: string;
+  outfitId: OutfitPresetId;
+  accentId: AccentColorId;
+  sunglasses: boolean;
+}
+
+export interface OutfitPresetDef {
+  id: OutfitPresetId;
+  name: string;
+  jacketHex: number;
+  sleeveHex: number;
+  pantsHex: number;
+  teeHex: number;
+  shoeHex: number;
+  glbTintHex: number;
+  swatchCss: string;
+}
+
+export const OUTFIT_PRESETS: OutfitPresetDef[] = [
+  {
+    id: 'classic',
+    name: 'Gece Kırmızısı',
+    jacketHex: 0x171a20,
+    sleeveHex: 0x252b35,
+    pantsHex: 0x202736,
+    teeHex: 0xf2f2ee,
+    shoeHex: 0x171a20,
+    glbTintHex: 0xffffff, // Original GLB textures untouched
+    swatchCss: '#252b35',
+  },
+  {
+    id: 'obsidian',
+    name: 'Obsidyen Siyah',
+    jacketHex: 0x0f1115,
+    sleeveHex: 0x181b21,
+    pantsHex: 0x111318,
+    teeHex: 0x3b3f47,
+    shoeHex: 0x0d0f12,
+    glbTintHex: 0x8b909a,
+    swatchCss: '#14171d',
+  },
+  {
+    id: 'street_white',
+    name: 'Sokak Beyazı',
+    jacketHex: 0xd8dce3,
+    sleeveHex: 0xbec5d1,
+    pantsHex: 0x273041,
+    teeHex: 0x171a20,
+    shoeHex: 0xe5e7eb,
+    glbTintHex: 0xf4f6ff,
+    swatchCss: '#d8dce3',
+  },
+  {
+    id: 'steel_blue',
+    name: 'Çelik Mavi',
+    jacketHex: 0x1d324f,
+    sleeveHex: 0x264166,
+    pantsHex: 0x18202c,
+    teeHex: 0xe5e9f0,
+    shoeHex: 0x171d27,
+    glbTintHex: 0xc2d8f8,
+    swatchCss: '#264166',
+  },
+  {
+    id: 'olive_tactical',
+    name: 'Zeytin Taktik',
+    jacketHex: 0x394a37,
+    sleeveHex: 0x455842,
+    pantsHex: 0x262925,
+    teeHex: 0xd6d3c7,
+    shoeHex: 0x1f211d,
+    glbTintHex: 0xd0e2c8,
+    swatchCss: '#455842',
+  },
+  {
+    id: 'copper_retro',
+    name: 'Bakır Retro',
+    jacketHex: 0x7a3e28,
+    sleeveHex: 0x5c2f20,
+    pantsHex: 0x242126,
+    teeHex: 0xf0e6dc,
+    shoeHex: 0x2b1f1c,
+    glbTintHex: 0xf2d1c2,
+    swatchCss: '#8c482e',
+  },
+];
+
+export const ACCENT_SWATCHES: Array<{ id: AccentColorId; name: string; hex: number; css: string }> = [
+  { id: 'crimson', name: 'Kızıl', hex: 0xe53945, css: '#e53945' },
+  { id: 'gold', name: 'Altın', hex: 0xeab308, css: '#eab308' },
+  { id: 'ice', name: 'Buz Mavi', hex: 0x38bdf8, css: '#38bdf8' },
+  { id: 'emerald', name: 'Zümrüt', hex: 0x10b981, css: '#10b981' },
+  { id: 'silver', name: 'Gümüş', hex: 0xaeb5be, css: '#aeb5be' },
+];
+
+export const DEFAULT_APPEARANCE: CharacterAppearance = {
+  displayName: 'Gezgin',
+  outfitId: 'classic',
+  accentId: 'crimson',
+  sunglasses: true,
+};
 
 export type MissionStatus =
   | 'locked'

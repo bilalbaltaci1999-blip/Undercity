@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   CameraMode,
+  CharacterAppearance,
+  DEFAULT_APPEARANCE,
   DistrictId,
   GameNotification,
   GamePhase,
@@ -26,12 +28,16 @@ import { DrivableVehicle } from './entities/vehicles';
 import { LivingCitySystem } from './entities/traffic';
 import { AerialTrafficSystem } from './entities/aircraft';
 import { DriftEffectsSystem } from './systems/driftEffects';
+import { CrashEffectsSystem } from './systems/crashEffects';
+import { RuntimeGuard } from './systems/runtimeGuard';
+import { VoiceoverSystem } from './systems/voiceover';
 import { EconomySystem, PROPERTIES, SHOPS } from './systems/economy';
 import { MissionSystem } from './systems/missions';
 import { CrimePoliceSystem } from './systems/crimePolice';
 import { WorldEventsSystem } from './systems/worldEvents';
-import { SaveDataV2, loadSaveData, persistSaveData } from './systems/saveSystem';
+import { SaveDataV2, loadSaveData, persistSaveData, sanitizeAppearance } from './systems/saveSystem';
 import { chunkKey } from './world/worldConfig';
+import { groundHeightAt } from './world/terrain';
 
 const STORAGE_KEY_INTRO_SEEN = 'undercity_intro_seen_v1';
 
@@ -89,6 +95,9 @@ export class UndercityEngine {
   private readonly livingCity: LivingCitySystem;
   private readonly aerial: AerialTrafficSystem;
   private readonly driftFx: DriftEffectsSystem;
+  private readonly crashFx: CrashEffectsSystem;
+  private readonly guard = new RuntimeGuard();
+  private readonly voiceover = new VoiceoverSystem();
   private readonly economy: EconomySystem;
   private readonly missions: MissionSystem;
   private readonly crimePolice: CrimePoliceSystem;
@@ -96,6 +105,8 @@ export class UndercityEngine {
   private readonly saveData: SaveDataV2;
   private readonly vehicles: DrivableVehicle[] = [];
   private cameraShake = 0;
+  private smokeTimer = 0;
+  private hitstopTimer = 0;
   private raceLapActive = false;
   private raceLapTime = 0;
   private raceBestLap: number | null = null;
@@ -110,6 +121,7 @@ export class UndercityEngine {
   private autosaveTimer = 0;
   private lastSpeedCrimeAt = 0;
   private lastNotifId = 0;
+  private appearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
 
   private activeVehicle: DrivableVehicle | null = null;
   private started = false;
@@ -155,6 +167,7 @@ export class UndercityEngine {
 
   private frameId = 0;
   private disposed = false;
+  private contextLost = false;
   private lastTime = 0;
   private hudTimer = 0;
   private fpsSamples = 0;
@@ -174,7 +187,8 @@ export class UndercityEngine {
     private readonly onHudUpdate: (snap: HudSnapshot) => void,
     private readonly onOpenGarage: (poiLabel: string, poiKind: string) => void,
     private readonly onOpenShop?: (shopId: string) => void,
-    private readonly onOpenProperty?: (propertyId: string) => void
+    private readonly onOpenProperty?: (propertyId: string) => void,
+    private readonly onContextLostChange?: (lost: boolean) => void
   ) {
     this.isSoftwareGl = detectSoftwareWebGL();
     const loaded = loadSaveData();
@@ -235,6 +249,7 @@ export class UndercityEngine {
     this.totalRoadKm = this.world.roads.getTotalRoadKm();
     this.player = new PlayerController(this.mats.contactShadowTex);
     this.scene.add(this.player.group);
+    void this.player.loadCharacterModel(maxAniso);
 
     // Spawn player on open Central Plaza facing the skyline & parked vehicles
     this.player.resetAt(0, 12);
@@ -247,6 +262,8 @@ export class UndercityEngine {
     this.livingCity = new LivingCitySystem(this.world.roads, this.scene);
     this.aerial = new AerialTrafficSystem(this.scene);
     this.driftFx = new DriftEffectsSystem(this.scene, this.isSoftwareGl ? 24 : 52);
+    this.crashFx = new CrashEffectsSystem(this.scene, this.isSoftwareGl ? 36 : 72);
+    this.guard.attach();
 
     // Core open-world gameplay systems wired directly onto the existing island world
     this.economy = new EconomySystem(
@@ -271,6 +288,13 @@ export class UndercityEngine {
       this.saveData.settings.ambienceVolume
     );
     this.audio.setMuted(this.saveData.settings.muted);
+    this.voiceover.setVolume(this.saveData.settings.masterVolume);
+    this.voiceover.setMuted(this.saveData.settings.muted);
+    this.appearance = sanitizeAppearance(this.saveData.appearance);
+    this.player.applyAppearance(this.appearance);
+    for (let i = 0; i < this.vehicles.length; i++) {
+      this.vehicles[i].syncRiderAppearance(this.appearance);
+    }
 
     if (loaded.recovered) {
       this.pushNotification(
@@ -321,102 +345,110 @@ export class UndercityEngine {
     if (this.bootRunning || this.disposed) return;
     this.bootRunning = true;
 
-    const cfg = GRAPHICS_PROFILES[this.quality];
-    this.loadProgress = 12;
-    this.loadStatus = 'Atmosfer ve ışıklandırma hazırlanıyor...';
-    this.emitHud();
-    await nextYield();
-    if (this.disposed) return;
-
-    this.loadProgress = 22;
-    this.loadStatus = 'Şehir yol ağı ve arazi taranıyor...';
-    const pending = this.world.getPendingChunkCoords(this.player.x, this.player.z, cfg.chunkRadius);
-    this.emitHud();
-    await nextYield();
-    if (this.disposed) return;
-
-    const total = Math.max(1, pending.length);
-    for (let i = 0; i < pending.length; i++) {
-      const item = pending[i];
-      this.world.buildSingleChunk(item.cx, item.cz, cfg.treesPerChunkFactor);
-      const frac = (i + 1) / total;
-      this.loadProgress = Math.round(24 + frac * 54);
-      this.loadStatus = `Şehir bölgeleri yükleniyor (${i + 1}/${total})...`;
+    try {
+      const cfg = GRAPHICS_PROFILES[this.quality];
+      this.loadProgress = 12;
+      this.loadStatus = 'Atmosfer ve ışıklandırma hazırlanıyor...';
       this.emitHud();
       await nextYield();
       if (this.disposed) return;
-    }
 
-    this.loadProgress = 80;
-    this.loadStatus = 'Trafik filosu ve yayalar şehre yerleştiriliyor...';
-    this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, this.player.x, this.player.z);
-    this.emitHud();
-    await nextYield();
-    if (this.disposed) return;
+      this.loadProgress = 22;
+      this.loadStatus = 'Şehir yol ağı ve arazi taranıyor...';
+      const pending = this.world.getPendingChunkCoords(this.player.x, this.player.z, cfg.chunkRadius);
+      this.emitHud();
+      await nextYield();
+      if (this.disposed) return;
 
-    this.loadProgress = 90;
-    this.loadStatus = 'Gölgelendiriciler ve aydınlatma hazırlanıyor...';
-    // Prime environment, night materials, traffic lights & parked vehicles once before shader compile
-    const envState = this.env.update(0.016, this.scene, this.timeOfDay, this.weather, this.player.x, this.player.y, this.player.z, 0);
-    this.nightFactor = envState.nightFactor;
-    this.mats.updateAtmosphere(envState.nightFactor, envState.wetness, 0);
-    const lightPhase = this.livingCity.update(0.016, this.player.x, this.player.z, this.nightFactor);
-    this.mats.updateTrafficLights(lightPhase);
-    for (let i = 0; i < this.vehicles.length; i++) {
-      this.vehicles[i].update(0.016, null, this.world, this.nightFactor, false);
-    }
-    this.camera.position.set(0, 132, 310);
-    this.camera.lookAt(0, 30, -100);
-    this.setCameraFov(52);
-    this.emitHud();
-    await nextYield();
-    if (this.disposed) return;
-
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
-
-    // Warm up GPU shadow map & render pipeline off-screen behind loading veil so frame 1 is stutter-free
-    this.loadProgress = 96;
-    this.loadStatus = 'İlk kare hazırlanıyor...';
-    if (this.renderer.shadowMap.enabled) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-    this.renderer.render(this.scene, this.camera);
-    this.emitHud();
-    await nextYield();
-    if (this.disposed) return;
-
-    this.renderer.render(this.scene, this.camera);
-    await nextYield();
-    if (this.disposed) return;
-
-    this.loadProgress = 100;
-    this.loadStatus = 'Şehir hazır.';
-    this.emitHud();
-    await nextYield();
-    if (this.disposed) return;
-
-    this.renderer.shadowMap.autoUpdate = this.renderer.shadowMap.enabled;
-    this.audio.resetIntroCues();
-    this.lastTime = performance.now();
-    this.hudTimer = 0;
-
-    if (this.introSeen && this.skipIntroAuto) {
-      this.phase = 'menu';
-      this.renderer.toneMappingExposure = this.baseExposure;
-    } else {
-      this.phase = 'intro';
-      this.introTime = 0;
-      this.renderer.toneMappingExposure = 0.04;
-      try {
-        localStorage.setItem(STORAGE_KEY_INTRO_SEEN, '1');
-        this.introSeen = true;
-      } catch {
-        // ignore storage errors
+      const total = Math.max(1, pending.length);
+      for (let i = 0; i < pending.length; i++) {
+        const item = pending[i];
+        this.world.buildSingleChunk(item.cx, item.cz, cfg.treesPerChunkFactor);
+        const frac = (i + 1) / total;
+        this.loadProgress = Math.round(24 + frac * 54);
+        this.loadStatus = `Şehir bölgeleri yükleniyor (${i + 1}/${total})...`;
+        this.emitHud();
+        await nextYield();
+        if (this.disposed) return;
       }
+
+      this.loadProgress = 80;
+      this.loadStatus = 'Trafik filosu ve yayalar şehre yerleştiriliyor...';
+      this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, this.player.x, this.player.z);
+      this.emitHud();
+      await nextYield();
+      if (this.disposed) return;
+
+      this.loadProgress = 90;
+      this.loadStatus = 'Gölgelendiriciler ve aydınlatma hazırlanıyor...';
+      // Prime environment, night materials, traffic lights & parked vehicles once before shader compile
+      const envState = this.env.update(0.016, this.scene, this.timeOfDay, this.weather, this.player.x, this.player.y, this.player.z, 0);
+      this.nightFactor = envState.nightFactor;
+      this.mats.updateAtmosphere(envState.nightFactor, envState.wetness, 0);
+      const lightPhase = this.livingCity.update(0.016, this.player.x, this.player.z, this.nightFactor);
+      this.mats.updateTrafficLights(lightPhase);
+      for (let i = 0; i < this.vehicles.length; i++) {
+        this.vehicles[i].update(0.016, null, this.world, this.nightFactor, false);
+      }
+      this.camera.position.set(0, 132, 310);
+      this.camera.lookAt(0, 30, -100);
+      this.setCameraFov(52);
+      this.emitHud();
+      await nextYield();
+      if (this.disposed) return;
+
+      if (!this.isSoftwareGl && !this.contextLost) {
+        this.renderer.compile(this.scene, this.camera);
+      }
+
+      // Warm up GPU shadow map & render pipeline off-screen behind loading veil so frame 1 is stutter-free
+      this.loadProgress = 96;
+      this.loadStatus = 'İlk kare hazırlanıyor...';
+      if (!this.contextLost) {
+        if (this.renderer.shadowMap.enabled) {
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+        this.renderer.render(this.scene, this.camera);
+      }
+      this.emitHud();
+      await nextYield();
+      if (this.disposed) return;
+
+      if (!this.contextLost) {
+        this.renderer.render(this.scene, this.camera);
+      }
+      await nextYield();
+      if (this.disposed) return;
+
+      this.loadProgress = 100;
+      this.loadStatus = 'Şehir hazır.';
+      this.emitHud();
+      await nextYield();
+      if (this.disposed) return;
+
+      this.renderer.shadowMap.autoUpdate = this.renderer.shadowMap.enabled;
+      this.audio.resetIntroCues();
+      this.lastTime = performance.now();
+      this.hudTimer = 0;
+
+      if (this.introSeen && this.skipIntroAuto) {
+        this.phase = 'menu';
+        this.renderer.toneMappingExposure = this.baseExposure;
+      } else {
+        this.phase = 'intro';
+        this.introTime = 0;
+        this.renderer.toneMappingExposure = 0.04;
+        try {
+          localStorage.setItem(STORAGE_KEY_INTRO_SEEN, '1');
+          this.introSeen = true;
+        } catch {
+          // ignore storage errors
+        }
+      }
+      this.emitHud();
+    } finally {
+      this.bootRunning = false;
     }
-    this.emitHud();
   }
 
   private loadInitialQuality(): GraphicsQuality {
@@ -443,6 +475,7 @@ export class UndercityEngine {
       completedEventCount: this.worldEvents.getCompletedCount(),
       crimeCount: this.crimePolice.crimeCount,
       bestRaceLap: this.raceBestLap,
+      appearance: { ...this.appearance },
       settings: {
         quality: this.quality,
         muted: this.audio.isMuted(),
@@ -500,10 +533,22 @@ export class UndercityEngine {
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mouseup', this.onMouseUp);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
   }
 
   private onContextLost = (e: Event): void => {
     e.preventDefault();
+    this.contextLost = true;
+    this.onContextLostChange?.(true);
+  };
+
+  private onContextRestored = (): void => {
+    this.contextLost = false;
+    this.lastTime = performance.now();
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.onContextLostChange?.(false);
   };
 
   private onResize = (): void => {
@@ -541,6 +586,9 @@ export class UndercityEngine {
         break;
       case 'Space':
         e.preventDefault();
+        if (!this.activeVehicle && !this.input.jump) {
+          this.player.queueJump();
+        }
         this.input.jump = true;
         this.input.handbrake = true;
         break;
@@ -612,12 +660,39 @@ export class UndercityEngine {
 
   // --- Public API for React UI ---
 
-  public startGame(): void {
+  public startGame(spawn?: { x: number; z: number; timeOfDay?: number }): void {
+    if (this.disposed || this.phase === 'loading' || this.phase === 'playing') return;
     this.audio.unlock();
     this.audio.playUiClick(true);
-    _blendFromPos.copy(this.camera.position);
-    _blendFromLook.set(0, 26, -42);
-    this.playBlend = 0;
+
+    if (spawn) {
+      if (typeof spawn.timeOfDay === 'number') {
+        this.timeOfDay = spawn.timeOfDay;
+        this.weather = 'clear';
+      }
+      const distFromCurrent = Math.hypot(spawn.x - this.player.x, spawn.z - this.player.z);
+      const isCentralPlaza = Math.hypot(spawn.x, spawn.z - 12) < 20;
+      if (!isCentralPlaza && distFromCurrent > 30) {
+        this.teleportTo(spawn.x, spawn.z);
+        // Snap camera straight behind the player when spawning far from Central Plaza
+        this.playBlend = 1;
+        this.camera.position.set(
+          this.player.x - Math.sin(this.cameraYaw) * 9,
+          this.player.y + 4.2,
+          this.player.z - Math.cos(this.cameraYaw) * 9
+        );
+        this.camera.lookAt(this.player.x, this.player.y + 1.5, this.player.z);
+      } else {
+        _blendFromPos.copy(this.camera.position);
+        _blendFromLook.set(0, 26, -42);
+        this.playBlend = 0;
+      }
+    } else {
+      _blendFromPos.copy(this.camera.position);
+      _blendFromLook.set(0, 26, -42);
+      this.playBlend = 0;
+    }
+
     this.started = true;
     this.phase = 'playing';
     this.renderer.toneMappingExposure = this.baseExposure;
@@ -625,7 +700,7 @@ export class UndercityEngine {
   }
 
   public skipIntro(): void {
-    if (this.phase !== 'intro') return;
+    if (this.disposed || this.phase !== 'intro') return;
     this.audio.unlock();
     this.audio.playUiClick(false);
     this.phase = 'menu';
@@ -634,6 +709,7 @@ export class UndercityEngine {
   }
 
   public replayIntro(): void {
+    if (this.disposed || this.phase === 'loading' || this.phase === 'intro') return;
     this.audio.unlock();
     this.audio.playUiClick(false);
     this.audio.resetIntroCues();
@@ -647,6 +723,7 @@ export class UndercityEngine {
   }
 
   public exitToMenu(): void {
+    if (this.disposed || this.phase === 'menu' || this.phase === 'loading') return;
     this.audio.playUiClick(false);
     if (this.activeVehicle) {
       this.activeVehicle.occupied = false;
@@ -654,6 +731,17 @@ export class UndercityEngine {
       this.activeVehicle = null;
       this.player.setVisible(true);
     }
+    this.input.forward = 0;
+    this.input.backward = 0;
+    this.input.left = 0;
+    this.input.right = 0;
+    this.input.jump = false;
+    this.input.sprint = false;
+    this.input.handbrake = false;
+    this.input.horn = false;
+    this.input.joyX = 0;
+    this.input.joyY = 0;
+    this.mouseDragging = false;
     this.started = false;
     this.phase = 'menu';
     this.renderer.toneMappingExposure = this.baseExposure;
@@ -699,8 +787,10 @@ export class UndercityEngine {
 
   public setTouchControl(control: 'jump' | 'sprint' | 'handbrake' | 'forward' | 'backward' | 'left' | 'right', active: boolean): void {
     this.audio.unlock();
-    if (control === 'jump') this.input.jump = active;
-    else if (control === 'sprint') this.input.sprint = active;
+    if (control === 'jump') {
+      if (active && !this.activeVehicle) this.player.queueJump();
+      this.input.jump = active;
+    } else if (control === 'sprint') this.input.sprint = active;
     else if (control === 'handbrake') this.input.handbrake = active;
     else if (control === 'forward') this.input.forward = active ? 1 : 0;
     else if (control === 'backward') this.input.backward = active ? 1 : 0;
@@ -758,7 +848,9 @@ export class UndercityEngine {
 
   public toggleMute(): void {
     this.audio.unlock();
-    this.audio.setMuted(!this.audio.isMuted());
+    const nextMuted = !this.audio.isMuted();
+    this.audio.setMuted(nextMuted);
+    this.voiceover.setMuted(nextMuted);
     this.saveNow();
     this.emitHud();
   }
@@ -766,8 +858,18 @@ export class UndercityEngine {
   public setVolumes(master: number, sfx: number, ambience: number): void {
     this.audio.unlock();
     this.audio.setVolumes(master, sfx, ambience);
+    this.voiceover.setVolume(master);
     this.saveNow();
     this.emitHud();
+  }
+
+  public speakStoryBeat(text: string, speaker: string): void {
+    const pitch = speaker === 'Selin' ? 1.14 : speaker === 'Kerem' ? 0.98 : 0.92;
+    this.voiceover.speak(text, { pitch, rate: 0.96, interrupt: true });
+  }
+
+  public stopVoiceover(): void {
+    this.voiceover.stop();
   }
 
   public setModalOpen(open: boolean): void {
@@ -837,6 +939,18 @@ export class UndercityEngine {
     return ok;
   }
 
+  public setAppearance(patch: Partial<CharacterAppearance>): CharacterAppearance {
+    this.appearance = sanitizeAppearance({ ...this.appearance, ...patch });
+    this.player.applyAppearance(this.appearance);
+    for (let i = 0; i < this.vehicles.length; i++) {
+      this.vehicles[i].syncRiderAppearance(this.appearance);
+    }
+    this.saveNow();
+    this.audio.playUiClick(true);
+    this.emitHud();
+    return { ...this.appearance };
+  }
+
   public pushNotification(
     title: string,
     message: string,
@@ -876,6 +990,7 @@ export class UndercityEngine {
     this.setGpsDestination(res.firstStep.x, res.firstStep.z, res.mission.title);
     this.world.setMissionMarker(res.firstStep.x, res.firstStep.z);
     this.pushNotification(`Görev: ${res.mission.title}`, res.firstStep.label, 'info');
+    this.voiceover.speak(`Yeni görev başladı: ${res.mission.title}`, { key: 'mission_start', cooldownMs: 5000 });
     this.emitHud();
     return { ok: true, message: res.message };
   }
@@ -958,10 +1073,131 @@ export class UndercityEngine {
     const { exitX, exitZ } = this.activeInterior;
     this.activeInterior = null;
     if (!this.activeVehicle) {
-      this.player.resetAt(exitX, exitZ);
+      const safe = this.findSafeClearSpot(exitX, exitZ, this.player.heading, 0.65, 0);
+      this.player.resetAt(safe.x, safe.z);
     }
     this.audio.playUiClick(false);
     this.emitHud();
+  }
+
+  /**
+   * Probes candidate positions around an anchor to guarantee exiting a vehicle, spawning
+   * a garage vehicle, or leaving an interior never drops entities inside a building wall.
+   */
+  private findSafeClearSpot(
+    anchorX: number,
+    anchorZ: number,
+    heading: number,
+    radius: number,
+    offsetDist: number,
+    excludeVehicleId?: string
+  ): { x: number; z: number } {
+    const baseY = groundHeightAt(anchorX, anchorZ) + 0.3;
+    const candidates: Array<[number, number]> =
+      offsetDist <= 0.1
+        ? [
+            [anchorX, anchorZ],
+            [anchorX + 2.2, anchorZ],
+            [anchorX - 2.2, anchorZ],
+            [anchorX, anchorZ + 2.2],
+            [anchorX, anchorZ - 2.2],
+          ]
+        : [
+            // Driver side (left)
+            [anchorX - Math.cos(heading) * offsetDist, anchorZ + Math.sin(heading) * offsetDist],
+            // Passenger side (right)
+            [anchorX + Math.cos(heading) * offsetDist, anchorZ - Math.sin(heading) * offsetDist],
+            // Rear
+            [anchorX - Math.sin(heading) * (offsetDist + 1.1), anchorZ - Math.cos(heading) * (offsetDist + 1.1)],
+            // Front
+            [anchorX + Math.sin(heading) * (offsetDist + 1.1), anchorZ + Math.cos(heading) * (offsetDist + 1.1)],
+          ];
+
+    for (const [cx, cz] of candidates) {
+      const col = this.world.resolveCollisions(cx, cz, radius, baseY);
+      if (col.collided) continue;
+      let blockedByVehicle = false;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const veh = this.vehicles[i];
+        if (veh.id === excludeVehicleId) continue;
+        const vr = veh.kind === 'moto' ? 0.72 : 1.48;
+        if (Math.hypot(cx - veh.x, cz - veh.z) < radius + vr) {
+          blockedByVehicle = true;
+          break;
+        }
+      }
+      if (!blockedByVehicle) return { x: cx, z: cz };
+    }
+
+    const roadSafe = this.world.roads.findSafeRoadPoint(anchorX, anchorZ);
+    const resolved = this.world.resolveCollisions(roadSafe.x, roadSafe.z, radius, baseY);
+    return { x: resolved.x, z: resolved.z };
+  }
+
+  private checkDynamicForPlayer(x: number, z: number, radius: number): { hit: boolean; pushX: number; pushZ: number } {
+    let hit = false;
+    let pushX = 0;
+    let pushZ = 0;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const veh = this.vehicles[i];
+      if (veh === this.activeVehicle) continue;
+      const vr = veh.kind === 'moto' ? 0.75 : 1.55;
+      const dx = x - veh.x;
+      const dz = z - veh.z;
+      const minDist = radius + vr;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = minDist - dist;
+        hit = true;
+        pushX += (dx / dist) * push;
+        pushZ += (dz / dist) * push;
+      }
+    }
+    const cityDyn = this.livingCity.checkPlayerCollision(x, z, radius);
+    if (cityDyn.hit) {
+      hit = true;
+      pushX += cityDyn.pushX;
+      pushZ += cityDyn.pushZ;
+    }
+    return { hit, pushX, pushZ };
+  }
+
+  private checkDynamicForVehicle(
+    selfVeh: DrivableVehicle,
+    x: number,
+    z: number,
+    radius: number
+  ): { hit: boolean; pushX: number; pushZ: number } {
+    const tCol = this.livingCity.checkVehicleCollision(x, z, radius);
+    let hit = tCol.hit;
+    let pushX = tCol.pushX;
+    let pushZ = tCol.pushZ;
+
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const other = this.vehicles[i];
+      if (other === selfVeh) continue;
+      const otherR = other.kind === 'moto' ? 0.72 : 1.48;
+      const dx = x - other.x;
+      const dz = z - other.z;
+      const minDist = radius + otherR;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = (minDist - dist) * 0.65;
+        hit = true;
+        pushX += (dx / dist) * push;
+        pushZ += (dz / dist) * push;
+        // Gently nudge parked vehicle out of overlap and keep it out of walls
+        const nextOx = other.x - (dx / dist) * (minDist - dist) * 0.35;
+        const nextOz = other.z - (dz / dist) * (minDist - dist) * 0.35;
+        const resolvedOther = this.world.resolveCollisions(nextOx, nextOz, otherR, other.y);
+        other.x = resolvedOther.x;
+        other.z = resolvedOther.z;
+        other.speed = (other.speed + selfVeh.speed * 0.25) * 0.5;
+      }
+    }
+    return { hit, pushX, pushZ };
   }
 
   public restInInterior(): void {
@@ -1053,6 +1289,8 @@ export class UndercityEngine {
   public spawnOrCustomizeVehicle(kind: VehicleKind, colorHex: number): void {
     if (this.activeVehicle && this.activeVehicle.kind === kind) {
       this.activeVehicle.setPaint(colorHex);
+      this.activeVehicle.repair();
+      this.activeVehicle.syncRiderAppearance(this.appearance);
       this.emitHud();
       return;
     }
@@ -1064,8 +1302,9 @@ export class UndercityEngine {
       this.activeVehicle.occupied = false;
     }
 
-    const sx = px + Math.sin(heading + Math.PI * 0.5) * 3.8;
-    const sz = pz + Math.cos(heading + Math.PI * 0.5) * 3.8;
+    const spawnSpot = this.findSafeClearSpot(px, pz, heading, kind === 'moto' ? 0.8 : 1.55, 3.8);
+    const sx = spawnSpot.x;
+    const sz = spawnSpot.z;
     const v = new DrivableVehicle(
       `v-custom-${Date.now()}`,
       kind,
@@ -1075,6 +1314,7 @@ export class UndercityEngine {
       colorHex,
       this.mats.contactShadowTex
     );
+    v.syncRiderAppearance(this.appearance);
     this.vehicles.push(v);
     this.scene.add(v.group);
 
@@ -1099,12 +1339,12 @@ export class UndercityEngine {
       return;
     }
     if (this.activeVehicle) {
-      // Exit vehicle cleanly to driver side
+      // Exit vehicle safely (checks left -> right -> rear -> front -> road fallback)
       const v = this.activeVehicle;
       v.occupied = false;
-      const exitX = v.x - Math.cos(v.heading) * (v.kind === 'moto' ? 1.5 : 2.3);
-      const exitZ = v.z + Math.sin(v.heading) * (v.kind === 'moto' ? 1.5 : 2.3);
-      this.player.resetAt(exitX, exitZ);
+      const exitDist = v.kind === 'moto' ? 1.55 : 2.35;
+      const exitSpot = this.findSafeClearSpot(v.x, v.z, v.heading, 0.58, exitDist, v.id);
+      this.player.resetAt(exitSpot.x, exitSpot.z);
       this.player.heading = v.heading;
       this.player.setVisible(true);
       this.activeVehicle = null;
@@ -1145,6 +1385,7 @@ export class UndercityEngine {
     if (veh) {
       this.activeVehicle = veh;
       veh.occupied = true;
+      veh.syncRiderAppearance(this.appearance);
       this.player.setVisible(false);
       this.cameraYaw = veh.heading + Math.PI;
       this.emitHud();
@@ -1268,8 +1509,8 @@ export class UndercityEngine {
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
 
-    // Do zero heavy rendering/simulation during staged loading so chunk creation never hitches
-    if (this.phase === 'loading') {
+    // Do zero heavy rendering/simulation during staged loading or WebGL context loss
+    if (this.phase === 'loading' || this.contextLost) {
       this.frameId = requestAnimationFrame(this.tick);
       return;
     }
@@ -1313,9 +1554,17 @@ export class UndercityEngine {
         this.player.y = this.activeVehicle.y;
         this.player.z = this.activeVehicle.z;
       } else {
-        const res = this.player.update(dt, this.input, this.cameraYaw, this.world);
+        const res = this.player.update(
+          dt,
+          this.input,
+          this.cameraYaw,
+          this.world,
+          (x, z, r) => this.checkDynamicForPlayer(x, z, r)
+        );
         if (res.moved) this.audio.playFootstep(res.sprinting);
       }
+    } else if (!this.activeVehicle) {
+      this.player.updateIdle(dt);
     }
 
     // Update all drivable vehicles
@@ -1328,7 +1577,32 @@ export class UndercityEngine {
     let activeOffroad = false;
     const isPlaying = this.phase === 'playing';
     const isWet = this.weather === 'rain' || this.weather === 'storm';
+
+    // Quiet self-healing watchdog: fix invalid coordinates / sinking / sustained mobile FPS drops
     if (isPlaying) {
+      if (!Number.isFinite(this.player.x) || !Number.isFinite(this.player.y) || !Number.isFinite(this.player.z)) {
+        this.player.resetAt(0, 12);
+        this.guard.recordPositionRecovery();
+      } else {
+        const floorY = groundHeightAt(this.player.x, this.player.z);
+        if (!this.activeVehicle && this.player.y < floorY - 3.5) {
+          this.player.y = Math.max(0.4, floorY + 0.25);
+          this.guard.recordFloorRecovery();
+        }
+      }
+      if (!this.isSoftwareGl) {
+        const nextScale = this.guard.tickPerf(dt, this.currentFps);
+        if (nextScale !== null) {
+          const baseRatio = Math.min(window.devicePixelRatio, cfg.pixelRatioMax);
+          this.renderer.setPixelRatio(Math.max(0.75, baseRatio * nextScale));
+        }
+      }
+    }
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      this.crashFx.update(dt * 0.45);
+    } else if (isPlaying) {
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         const isPlayerVeh = v === this.activeVehicle;
@@ -1339,15 +1613,31 @@ export class UndercityEngine {
           this.nightFactor,
           isWet,
           isPlayerVeh
-            ? (x, z, r) => this.livingCity.checkVehicleCollision(x, z, r)
+            ? (x, z, r) => this.checkDynamicForVehicle(v, x, z, r)
             : undefined
         );
         if (isPlayerVeh) {
           activeDrift = res.isDrifting;
           activeOffroad = res.isOffroad;
           if (res.impact > 0.14) {
-            this.cameraShake = Math.max(this.cameraShake, res.impact * 0.45);
+            this.cameraShake = Math.max(this.cameraShake, res.impact * (res.impact > 0.55 ? 0.68 : 0.45));
             this.audio.playCollision(res.impact);
+            this.crashFx.spawnCrashBurst(
+              v.x + Math.sin(v.heading) * (v.kind === 'moto' ? 0.7 : 1.5),
+              v.y,
+              v.z + Math.cos(v.heading) * (v.kind === 'moto' ? 0.7 : 1.5),
+              res.impact,
+              v.y
+            );
+            v.applyImpactDamage(res.impact);
+            if (res.impact > 0.55) {
+              this.hitstopTimer = 0.042;
+              this.voiceover.speak('Sert çarpışma! Aracın hasar gördü.', {
+                key: 'crash',
+                cooldownMs: 8500,
+                pitch: 0.94,
+              });
+            }
             if (res.impact > 0.28) {
               const dmgScale = this.economy.hasDamageArmor() ? 0.5 : 1;
               this.health = Math.max(10, this.health - res.impact * 12 * dmgScale);
@@ -1366,6 +1656,10 @@ export class UndercityEngine {
                   'Trafik kazası ihbar edildi. Polis birimleri yönlendiriliyor.',
                   'danger'
                 );
+                this.voiceover.speak('Dikkat, polis peşinde! Gözden kaybol veya güvenli eve geç.', {
+                  key: 'police',
+                  cooldownMs: 12000,
+                });
               }
             }
           }
@@ -1387,6 +1681,25 @@ export class UndercityEngine {
           }
         }
       }
+
+      // Emit rising engine hood smoke & flickering fire on damaged vehicles
+      this.smokeTimer += dt;
+      if (this.smokeTimer >= 0.16) {
+        this.smokeTimer = 0;
+        for (let i = 0; i < this.vehicles.length; i++) {
+          const v = this.vehicles[i];
+          if (v.health < 68 && Math.hypot(v.x - fx, v.z - fz) < 120) {
+            const hoodOff = v.kind === 'moto' ? 0.35 : 1.45;
+            this.crashFx.spawnHoodSmoke(
+              v.x + Math.sin(v.heading) * hoodOff,
+              v.y + (v.kind === 'moto' ? 0.72 : 0.88),
+              v.z + Math.cos(v.heading) * hoodOff,
+              v.health < 30
+            );
+          }
+        }
+      }
+      this.crashFx.update(dt);
 
       // Tire drift smoke & off-road dust FX
       if (this.activeVehicle) {
@@ -1456,6 +1769,7 @@ export class UndercityEngine {
             `+$${cash.toLocaleString('tr-TR')} · +${rep} saygınlık`,
             'success'
           );
+          this.voiceover.speak(`Tebrikler, ${m.title} tamamlandı!`, { key: 'mission_done', cooldownMs: 4000 });
           this.saveNow();
         }
       } else if (missionRes.failedMission) {
@@ -1483,7 +1797,14 @@ export class UndercityEngine {
 
       // 3D police pursuit & wanted cooldown
       const maxPolice = this.quality === 'low' ? 1 : this.quality === 'medium' ? 2 : 3;
-      const policeRes = this.crimePolice.update(dt, fx, fz, inSafeZone, maxPolice);
+      const policeRes = this.crimePolice.update(
+        dt,
+        fx,
+        fz,
+        inSafeZone,
+        maxPolice,
+        (x, z, r, y) => this.world.resolveCollisions(x, z, r, y)
+      );
       if (this.crimePolice.policeChasing && !this.activeInterior) {
         this.audio.playPoliceSirenPulse();
       }
@@ -1532,6 +1853,7 @@ export class UndercityEngine {
     if (!this.discovered.has(curDist.id)) {
       this.discovered.add(curDist.id);
       this.pushNotification('Yeni Bölge Keşfedildi', curDist.name, 'success');
+      this.voiceover.speak(`${curDist.name} bölgesine ulaştın.`, { key: `dist_${curDist.id}`, cooldownMs: 15000 });
       this.saveNow();
     }
 
@@ -1742,32 +2064,40 @@ export class UndercityEngine {
       _camTarget.set(fx, fy + 1.45, fz);
     }
 
-    // Building collision guard: ray-march from target to camera goal so camera never clips into skyscrapers
+    // Building & terrain collision guard: ray-march from target to camera goal so camera never clips inside buildings or hillsides
     const rayDx = _camGoal.x - _camTarget.x;
     const rayDy = _camGoal.y - _camTarget.y;
     const rayDz = _camGoal.z - _camTarget.z;
     const rayLen = Math.hypot(rayDx, rayDz);
-    if (rayLen > 2.6) {
-      const steps = 7;
+    if (rayLen > 2.4) {
+      const steps = 10;
       let safeFrac = 1.0;
       for (let s = 1; s <= steps; s++) {
         const frac = s / steps;
         const sx = _camTarget.x + rayDx * frac;
         const sy = _camTarget.y + rayDy * frac;
         const sz = _camTarget.z + rayDz * frac;
-        if (this.world.resolveCollisions(sx, sz, 0.55, sy).collided) {
-          safeFrac = Math.max(2.6 / rayLen, (s - 0.85) / steps);
+        const groundY = groundHeightAt(sx, sz);
+        if (this.world.resolveCollisions(sx, sz, 0.55, sy).collided || sy < groundY + 0.65) {
+          safeFrac = Math.max(2.2 / rayLen, (s - 0.85) / steps);
           break;
         }
       }
       if (safeFrac < 1.0) {
         _camGoal.set(
           _camTarget.x + rayDx * safeFrac,
-          _camTarget.y + rayDy * safeFrac,
+          Math.max(
+            _camTarget.y + rayDy * safeFrac,
+            groundHeightAt(_camTarget.x + rayDx * safeFrac, _camTarget.z + rayDz * safeFrac) + 0.85
+          ),
           _camTarget.z + rayDz * safeFrac
         );
       }
     }
+
+    // Ensure final goal always stays cleanly above terrain surface under the camera
+    const goalTerrainFloor = groundHeightAt(_camGoal.x, _camGoal.z) + 0.8;
+    if (_camGoal.y < goalTerrainFloor) _camGoal.y = goalTerrainFloor;
 
     // Smooth camera glide + subtle impact shake + keep above terrain floor
     this.cameraShake = THREE.MathUtils.damp(this.cameraShake, 0, 11, dt);
@@ -1779,13 +2109,17 @@ export class UndercityEngine {
       const ease = 1 - Math.pow(1 - this.playBlend, 3);
       this.camera.position.lerpVectors(_blendFromPos, _camGoal, ease);
       this.camera.position.x += sx;
-      this.camera.position.y = Math.max(fy + 1.1, this.camera.position.y + sy);
+      const camFloor = Math.max(fy + 1.05, groundHeightAt(this.camera.position.x, this.camera.position.z) + 0.75);
+      this.camera.position.y = Math.max(camFloor, this.camera.position.y + sy);
       _introLook.lerpVectors(_blendFromLook, _camTarget, ease);
       this.camera.lookAt(_introLook);
     } else {
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoal.x, 12, dt) + sx;
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(fy + 1.1, _camGoal.y), 12, dt) + sy;
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoal.z, 12, dt);
+      const nextCamX = THREE.MathUtils.damp(this.camera.position.x, _camGoal.x, 12, dt) + sx;
+      const nextCamZ = THREE.MathUtils.damp(this.camera.position.z, _camGoal.z, 12, dt);
+      const camFloor = Math.max(fy + 1.05, groundHeightAt(nextCamX, nextCamZ) + 0.75);
+      this.camera.position.x = nextCamX;
+      this.camera.position.z = nextCamZ;
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(camFloor, _camGoal.y), 12, dt) + sy;
       this.camera.lookAt(_camTarget);
     }
   }
@@ -1973,11 +2307,13 @@ export class UndercityEngine {
       radioPlaying: this.audio.getRadioState().playing,
       radioStation: this.audio.getRadioState().station,
       radioVolume: this.audio.getRadioState().volume,
+      appearance: { ...this.appearance },
     });
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.introTickCb = null;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResize);
@@ -1987,15 +2323,20 @@ export class UndercityEngine {
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mouseup', this.onMouseUp);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
 
     this.crimePolice.dispose();
     this.worldEvents.dispose();
+    this.crashFx.dispose();
     this.driftFx.dispose();
     this.aerial.dispose();
     this.livingCity.dispose();
+    this.player.dispose();
     this.world.dispose();
     this.env.dispose();
     this.mats.dispose();
+    this.voiceover.dispose();
+    this.guard.dispose();
     this.audio.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

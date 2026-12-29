@@ -5,6 +5,10 @@ const _skyColor = new THREE.Color();
 const _sunColor = new THREE.Color();
 const _hemiSky = new THREE.Color();
 const _hemiGround = new THREE.Color();
+const _ovCol = new THREE.Color();
+const _ovZenithCol = new THREE.Color();
+const _flashSunCol = new THREE.Color(0xdbeafe);
+const _flashSkyCol = new THREE.Color(0x93c5fd);
 
 export class EnvironmentSystem {
   public readonly sunLight: THREE.DirectionalLight;
@@ -138,10 +142,21 @@ export class EnvironmentSystem {
           float h = clamp(dir.y, 0.0, 1.0);
           float band = pow(1.0 - h, 2.35);
           vec3 col = mix(uZenith, uHorizon, band);
-          float sDot = max(0.0, dot(dir, normalize(uSunDir)));
-          float halo = pow(sDot, 12.0) * 0.42 * uSunGlow;
-          float disk = smoothstep(0.9965, 0.9992, sDot) * 1.45 * uSunGlow;
+          vec3 sDirN = normalize(uSunDir);
+          float sDot = max(0.0, dot(dir, sDirN));
+          float halo = pow(sDot, 12.0) * 0.42 * uSunGlow * uDayFactor;
+          float disk = smoothstep(0.9965, 0.9992, sDot) * 1.45 * uSunGlow * uDayFactor;
           col += uSunColor * (halo + disk);
+
+          // Crisp cool silver moon opposite the sun at dusk/night
+          float nightVis = (1.0 - uDayFactor) * (1.0 - uOvercast * 0.85);
+          if (nightVis > 0.02 && dir.y > -0.02) {
+            vec3 moonDir = normalize(vec3(-sDirN.x, max(0.26, abs(sDirN.y) * 0.85 + 0.12), -sDirN.z));
+            float mDot = max(0.0, dot(dir, moonDir));
+            float mHalo = pow(mDot, 22.0) * 0.24 * nightVis;
+            float mDisk = smoothstep(0.9978, 0.9991, mDot) * 0.95 * nightVis;
+            col += vec3(0.76, 0.85, 1.0) * (mHalo + mDisk);
+          }
 
           // Procedural drifting cumulus cloud deck (zero draw-call overhead)
           if (dir.y > 0.02) {
@@ -287,24 +302,25 @@ export class EnvironmentSystem {
     }
     this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
 
-    // Rich horizon & zenith sky gradient (sunny coast / sunset / glowing metropolitan night haze)
+    // Rich horizon & zenith sky gradient (sunny coast / vibrant amber-violet sunset / crisp metropolitan night)
     _skyColor.setRGB(
-      THREE.MathUtils.lerp(0.095, 0.46, dayFactor) + sunsetFactor * 0.42,
-      THREE.MathUtils.lerp(0.115, 0.62, dayFactor) + sunsetFactor * 0.12,
-      THREE.MathUtils.lerp(0.205, 0.8, dayFactor) - sunsetFactor * 0.16
+      Math.min(1, THREE.MathUtils.lerp(0.08, 0.46, dayFactor) + sunsetFactor * 0.46),
+      Math.min(1, THREE.MathUtils.lerp(0.1, 0.66, dayFactor) + sunsetFactor * 0.13),
+      Math.min(1, THREE.MathUtils.lerp(0.24, 0.88, dayFactor) + sunsetFactor * 0.04)
     );
     const zenith = this.skyUniforms.uZenith.value;
     zenith.setRGB(
-      THREE.MathUtils.lerp(0.025, 0.12, dayFactor) + sunsetFactor * 0.14,
-      THREE.MathUtils.lerp(0.04, 0.34, dayFactor) + sunsetFactor * 0.02,
-      THREE.MathUtils.lerp(0.105, 0.68, dayFactor) - sunsetFactor * 0.14
+      Math.min(1, THREE.MathUtils.lerp(0.03, 0.11, dayFactor) + sunsetFactor * 0.14),
+      Math.min(1, THREE.MathUtils.lerp(0.05, 0.35, dayFactor) + sunsetFactor * 0.02),
+      Math.min(1, THREE.MathUtils.lerp(0.17, 0.76, dayFactor) + sunsetFactor * 0.18)
     );
 
     if (overcast > 0) {
       const gray = THREE.MathUtils.lerp(0.06, 0.36, dayFactor);
-      const ovCol = new THREE.Color(gray, gray * 1.04, gray * 1.12);
-      _skyColor.lerp(ovCol, overcast * 0.72);
-      zenith.lerp(ovCol.clone().multiplyScalar(0.75), overcast * 0.78);
+      _ovCol.setRGB(gray, gray * 1.04, gray * 1.12);
+      _ovZenithCol.copy(_ovCol).multiplyScalar(0.75);
+      _skyColor.lerp(_ovCol, overcast * 0.72);
+      zenith.lerp(_ovZenithCol, overcast * 0.78);
     }
 
     (scene.background as THREE.Color).copy(_skyColor);
@@ -364,8 +380,8 @@ export class EnvironmentSystem {
     this.rimLight.intensity = THREE.MathUtils.lerp(0.95, 0.72, dayFactor);
     if (this.lightningFlash > 0.02) {
       this.sunLight.intensity += this.lightningFlash * 2.4;
-      _sunColor.lerp(new THREE.Color(0xdbeafe), this.lightningFlash * 0.65);
-      _skyColor.lerp(new THREE.Color(0x93c5fd), this.lightningFlash * 0.35);
+      _sunColor.lerp(_flashSunCol, this.lightningFlash * 0.65);
+      _skyColor.lerp(_flashSkyCol, this.lightningFlash * 0.35);
       (scene.background as THREE.Color).copy(_skyColor);
       this.fog.color.copy(_skyColor);
     }
@@ -397,11 +413,14 @@ export class EnvironmentSystem {
       this.rainPoints.position.set(focusX, focusY, focusZ);
       const pos = this.rainPositions;
       const fall = (weather === 'storm' ? 48 : 38) * dt;
+      const windX = (weather === 'storm' ? 11.5 : 2.8) * dt;
       for (let i = 0; i < this.maxRain; i++) {
-        const idx = i * 3 + 1;
-        pos[idx] -= fall;
-        if (pos[idx] < -2) {
-          pos[idx] = 44;
+        const i3 = i * 3;
+        pos[i3] += windX;
+        if (pos[i3] > 45) pos[i3] -= 90;
+        pos[i3 + 1] -= fall;
+        if (pos[i3 + 1] < -2) {
+          pos[i3 + 1] = 44;
         }
       }
       this.rainGeo.attributes.position.needsUpdate = true;

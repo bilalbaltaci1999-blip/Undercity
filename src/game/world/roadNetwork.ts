@@ -171,6 +171,7 @@ export class RoadNetwork {
       { x: -1780, z: -1450 },
       { x: -1050, z: -1820 },
       { x: -350, z: -1950 },
+      { x: 0, z: -1935 },
       { x: 420, z: -1920 },
       { x: 1180, z: -1750 },
       { x: 1850, z: -1350 },
@@ -207,19 +208,45 @@ export class RoadNetwork {
       this.addEdge(a.x, a.z, b.x, b.z, 18, 4, 'highway');
     }
 
-    // 3. West International Airport (HAVALİMANI — Twin Parallel Runways + Perimeter Loop!)
-    this.addEdge(-4520, -720, -2640, -720, 44, 2, 'runway'); // North Runway
-    this.addEdge(-4520, -320, -2640, -320, 44, 2, 'runway'); // South Runway
-    // Taxiway connectors & Terminal Loop
+    // 3. West International Airport (HAVALİMANI — Twin Parallel Runways + Connected Taxiways & Perimeter Loop!)
+    this.addPolyline(
+      [
+        { x: -4520, z: -720 },
+        { x: -4450, z: -720 },
+        { x: -3580, z: -720 },
+        { x: -2720, z: -720 },
+        { x: -2640, z: -720 },
+      ],
+      44,
+      2,
+      'runway'
+    ); // North Runway
+    this.addPolyline(
+      [
+        { x: -4520, z: -320 },
+        { x: -4450, z: -320 },
+        { x: -3580, z: -320 },
+        { x: -2720, z: -320 },
+        { x: -2640, z: -320 },
+      ],
+      44,
+      2,
+      'runway'
+    ); // South Runway
+    // Taxiway connectors & Terminal Loop (fully connected to north & south perimeter loop!)
     this.addEdge(-4450, -720, -4450, -320, 22, 2, 'arterial');
     this.addEdge(-3580, -720, -3580, -320, 22, 2, 'arterial');
     this.addEdge(-2720, -720, -2720, -320, 22, 2, 'arterial');
+    this.addEdge(-3580, -1020, -3580, -720, 18, 2, 'arterial');
+    this.addEdge(-3580, -320, -3650, 160, 18, 2, 'arterial');
     this.addPolyline(
       [
         { x: -4680, z: -1020 },
+        { x: -3580, z: -1020 },
         { x: -2600, z: -1020 },
         { x: -2520, z: -60 },
         { x: -2650, z: 160 },
+        { x: -3650, z: 160 },
         { x: -4580, z: 160 },
         { x: -4750, z: -480 },
         { x: -4680, z: -1020 },
@@ -259,11 +286,11 @@ export class RoadNetwork {
     this.addEdge(2450, 0, racePts[14].x, racePts[14].z, 18, 4, 'arterial');
     this.addEdge(2250, -720, racePts[18].x, racePts[18].z, 16, 2, 'arterial');
 
-    // 6. Southeast Logistics & Warehouse District (DEPO BÖLGESİ)
-    this.addRectGrid(2650, 4050, 860, 1920, 350, 350, 14, 2, 'street');
+    // 6. Southeast Logistics & Warehouse District (DEPO BÖLGESİ — exact 350m grid multiple 860..1910)
+    this.addRectGrid(2650, 4050, 860, 1910, 350, 350, 14, 2, 'street');
     this.addEdge(2420, 720, 2650, 860, 18, 4, 'highway');
     this.addEdge(2150, 1520, 2650, 1560, 18, 4, 'highway');
-    this.addEdge(3350, 860, 3550, 220, 16, 2, 'arterial');
+    this.addEdge(3350, 860, racePts[8].x, racePts[8].z, 16, 2, 'arterial');
 
     // 7. South Golden Beach Boulevard (GÜNEY PLAJI) + Scenic Wooden Beach Piers
     const beachPts: WorldPoint[] = [
@@ -307,10 +334,10 @@ export class RoadNetwork {
     ];
     this.addPolyline(outerLoop, 16, 2, 'mountain');
 
-    // Central North Scenic Highway straight up to Crater Lake (0, -3320)
+    // Central North Scenic Highway straight up from snapped ring node (0, -1935) to Crater Lake (0, -2860)
     this.addPolyline(
       [
-        { x: 0, z: -1950 },
+        { x: 0, z: -1935 },
         { x: 120, z: -2420 },
         { x: 0, z: -2860 }, // South shore of Crater Lake
       ],

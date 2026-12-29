@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { InputState, VEHICLE_SPECS, VehicleKind, VehicleSpec } from '../types';
+import {
+  ACCENT_SWATCHES,
+  CharacterAppearance,
+  InputState,
+  OUTFIT_PRESETS,
+  VEHICLE_SPECS,
+  VehicleKind,
+  VehicleSpec,
+} from '../types';
 import { groundHeightAt, roadDeckYAt } from '../world/terrain';
 import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
@@ -86,8 +94,16 @@ export class DrivableVehicle {
   public rollAngle = 0;
   public occupied = false;
   public surfaceLabel = 'Asfalt';
+  public health = 100;
 
   private readonly bodyTiltGroup = new THREE.Group();
+  private damageRollBias = 0;
+  private damagePitchBias = 0;
+  private riderGroup: THREE.Group | null = null;
+  private riderJacketMat: THREE.MeshStandardMaterial | null = null;
+  private riderPantsMat: THREE.MeshStandardMaterial | null = null;
+  private riderAccentMat: THREE.MeshStandardMaterial | null = null;
+  private damageFlickerClock = 0;
   private readonly wheels: THREE.Mesh[] = [];
   private readonly frontWheelPivots: THREE.Group[] = [];
   private readonly handlebarPivot = new THREE.Group();
@@ -298,6 +314,74 @@ export class DrivableVehicle {
       const seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.52), trim);
       seat.position.set(0, 0.74, -0.4);
       this.bodyTiltGroup.add(seat);
+
+      // Seated 3D Motorcycle Rider (visible when mounted; leans dynamically with bike)
+      const rider = new THREE.Group();
+      const riderJacketMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.56, metalness: 0.14 });
+      const riderPantsMat = new THREE.MeshStandardMaterial({ color: 0x202736, roughness: 0.84, metalness: 0.05 });
+      const riderAccentMat = new THREE.MeshStandardMaterial({ color: 0xe53945, roughness: 0.4, metalness: 0.28 });
+      const helmetMat = new THREE.MeshStandardMaterial({ color: 0x12151b, roughness: 0.2, metalness: 0.65 });
+      const visorMat = new THREE.MeshPhysicalMaterial({ color: 0x090d14, roughness: 0.06, metalness: 0.92, clearcoat: 1.0 });
+      const gloveMat = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.7 });
+      this.riderJacketMat = riderJacketMat;
+      this.riderPantsMat = riderPantsMat;
+      this.riderAccentMat = riderAccentMat;
+
+      // Pelvis & forward-leaning athletic torso
+      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.17, 0.26), riderPantsMat);
+      pelvis.position.set(0, 0.84, -0.34);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.48, 10), riderJacketMat);
+      torso.scale.set(1.18, 1, 0.82);
+      torso.position.set(0, 1.09, -0.17);
+      torso.rotation.x = 0.58;
+      torso.castShadow = true;
+      const spineStripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.04), riderAccentMat);
+      spineStripe.position.set(0, 1.12, -0.29);
+      spineStripe.rotation.x = 0.58;
+
+      // Helmet + reflective visor + racing accent crest
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), helmetMat);
+      helmet.scale.set(0.96, 1.04, 1.12);
+      helmet.position.set(0, 1.38, -0.02);
+      helmet.castShadow = true;
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.095, 0.1), visorMat);
+      visor.position.set(0, 1.37, 0.09);
+      visor.rotation.x = 0.25;
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.24), riderAccentMat);
+      crest.position.set(0, 1.5, -0.04);
+      crest.rotation.x = 0.35;
+
+      // Arms reaching forward onto handlebars + gloved hands
+      for (const sx of [-1, 1]) {
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.32, 8), riderJacketMat);
+        upperArm.position.set(sx * 0.22, 1.15, 0.04);
+        upperArm.rotation.x = 0.92;
+        upperArm.rotation.z = sx * 0.2;
+        const foreArm = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.04, 0.28, 8), riderJacketMat);
+        foreArm.position.set(sx * 0.28, 1.0, 0.29);
+        foreArm.rotation.x = 1.25;
+        foreArm.rotation.z = sx * -0.15;
+        const glove = new THREE.Mesh(new THREE.SphereGeometry(0.048, 7, 6), gloveMat);
+        glove.position.set(sx * 0.31, 0.92, 0.44);
+
+        // Thigh, shin & riding boot on footpeg
+        const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.38, 8), riderPantsMat);
+        thigh.position.set(sx * 0.18, 0.77, -0.16);
+        thigh.rotation.x = -1.18;
+        thigh.rotation.z = sx * -0.22;
+        const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.052, 0.36, 8), riderPantsMat);
+        shin.position.set(sx * 0.23, 0.56, -0.2);
+        shin.rotation.x = 0.62;
+        const boot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.22), gloveMat);
+        boot.position.set(sx * 0.24, 0.41, -0.29);
+
+        rider.add(upperArm, foreArm, glove, thigh, shin, boot);
+      }
+
+      rider.add(pelvis, torso, spineStripe, helmet, visor, crest);
+      rider.visible = false;
+      this.riderGroup = rider;
+      this.bodyTiltGroup.add(rider);
 
       // Dual brushed-steel angled exhausts
       for (const sx of [-1, 1]) {
@@ -578,8 +662,9 @@ export class DrivableVehicle {
 
   public setPaint(hex: number): void {
     this.paintHex = hex;
+    const scorch = 1 - (1 - this.health / 100) * 0.42;
     for (const m of this.paintMaterials) {
-      m.color.setHex(hex);
+      m.color.setHex(hex).multiplyScalar(scorch);
     }
   }
 
@@ -662,41 +747,83 @@ export class DrivableVehicle {
 
     this.heading += this.steerAngle * turnRate * minTurnFactor * turnDir * dt;
 
-    // Move along heading
+    // Safety guard against non-finite numeric state
+    if (!Number.isFinite(this.speed)) this.speed = 0;
+    if (!Number.isFinite(this.heading)) this.heading = 0;
+    if (!Number.isFinite(this.x) || !Number.isFinite(this.z) || !Number.isFinite(this.y)) {
+      this.x = 0;
+      this.z = 12;
+      this.y = Math.max(WATER_LEVEL + 0.3, groundHeightAt(0, 12)) + 0.25;
+      this.speed = 0;
+    }
+
+    // Substepped swept horizontal move + Building AABB + Vehicle/Traffic collision response
+    const colRadius = this.kind === 'moto' ? 0.72 : 1.48;
     const vx = Math.sin(this.heading) * this.speed;
     const vz = Math.cos(this.heading) * this.speed;
-    let nextX = clampToWorld(this.x + vx * dt, 90);
-    let nextZ = clampToWorld(this.z + vz * dt, 90);
+    const dxTotal = vx * dt;
+    const dzTotal = vz * dt;
+    const stepDist = Math.hypot(dxTotal, dzTotal);
+    const substeps = Math.max(1, Math.min(6, Math.ceil(stepDist / 0.85)));
 
-    // Building AABB + Live AI Traffic collision response
     let impact = 0;
-    const colRadius = this.kind === 'moto' ? 0.72 : 1.48;
-    const col = world.resolveCollisions(nextX, nextZ, colRadius, this.y);
-    if (col.collided) {
-      impact = Math.max(impact, Math.min(1, Math.abs(this.speed) / 26));
-      this.speed *= -0.28;
-    }
-    nextX = col.x;
-    nextZ = col.z;
+    let nextX = this.x;
+    let nextZ = this.z;
+    let hitWall = false;
+    let hitTraffic = false;
 
-    if (this.occupied && trafficCheck) {
-      const tCol = trafficCheck(nextX, nextZ, colRadius);
-      if (tCol.hit) {
-        impact = Math.max(impact, Math.min(1, Math.abs(this.speed) / 22));
-        nextX += tCol.pushX;
-        nextZ += tCol.pushZ;
-        this.speed *= 0.45;
+    for (let s = 0; s < substeps; s++) {
+      nextX = clampToWorld(nextX + dxTotal / substeps, 90);
+      nextZ = clampToWorld(nextZ + dzTotal / substeps, 90);
+
+      const col = world.resolveCollisions(nextX, nextZ, colRadius, this.y);
+      if (col.collided) {
+        hitWall = true;
+        impact = Math.max(impact, Math.min(1, Math.abs(this.speed) / 26));
+        nextX = col.x;
+        nextZ = col.z;
+      }
+
+      if (this.occupied && trafficCheck) {
+        const tCol = trafficCheck(nextX, nextZ, colRadius);
+        if (tCol.hit) {
+          hitTraffic = true;
+          impact = Math.max(impact, Math.min(1, Math.abs(this.speed) / 22));
+          nextX = clampToWorld(nextX + tCol.pushX, 90);
+          nextZ = clampToWorld(nextZ + tCol.pushZ, 90);
+          // Re-resolve walls so bumping another car never shoves vehicle inside a building
+          const colAfter = world.resolveCollisions(nextX, nextZ, colRadius, this.y);
+          if (colAfter.collided) {
+            hitWall = true;
+            nextX = colAfter.x;
+            nextZ = colAfter.z;
+          }
+        }
+      }
+
+      if (hitWall && Math.abs(this.speed) > 10) {
+        break;
       }
     }
 
-    this.x = nextX;
-    this.z = nextZ;
+    if (hitWall) {
+      // Controlled impact response: damp forward momentum without launching or jittering
+      this.speed = Math.abs(this.speed) > 6 ? this.speed * -0.18 : 0;
+    } else if (hitTraffic) {
+      this.speed *= 0.48;
+    }
 
-    // Ground & bridge deck height follow
-    const targetY = onRoad
+    // Final corner relaxation pass
+    const relax = world.resolveCollisions(nextX, nextZ, colRadius, this.y);
+    this.x = clampToWorld(relax.x, 90);
+    this.z = clampToWorld(relax.z, 90);
+
+    // Ground & bridge deck height follow (clamped cleanly above water/terrain floor)
+    const rawTargetY = onRoad
       ? roadDeckYAt(this.x, this.z) + 0.1
       : Math.max(WATER_LEVEL + 0.2, groundHeightAt(this.x, this.z));
-    this.y = THREE.MathUtils.damp(this.y, targetY, 16, dt);
+    const targetY = Number.isFinite(rawTargetY) ? rawTargetY : WATER_LEVEL + 0.3;
+    this.y = Math.max(targetY - 0.15, THREE.MathUtils.damp(this.y, targetY, 16, dt));
 
     const isDrifting =
       this.occupied &&
@@ -729,21 +856,71 @@ export class DrivableVehicle {
     }
     this.handlebarPivot.rotation.y = this.steerAngle * 0.82;
 
-    // Headlights & brake lights
+    // Update motorcycle rider visibility dynamically when mounted
+    if (this.riderGroup) {
+      this.riderGroup.visible = this.occupied;
+    }
+
+    // Headlights & brake lights (with flicker / dim on severe crash damage)
+    this.damageFlickerClock += dt;
     const braking = (this.occupied && (brake > 0.1 || handbrake)) || (!this.occupied && Math.abs(this.speed) > 0.5);
     this.brakeLightMat.emissiveIntensity = braking ? 3.0 : 0.32 + nightFactor * 0.6;
-    this.headLightMat.emissiveIntensity = 0.4 + nightFactor * 2.8;
-    this.headBeamMat.opacity = this.occupied && nightFactor > 0.25 ? (nightFactor - 0.25) * 0.21 : 0;
+    const dmgRatio = 1 - this.health / 100;
+    const flicker = this.health < 35 && Math.sin(this.damageFlickerClock * 28) > 0.35 ? 0.12 : 1.0;
+    this.headLightMat.emissiveIntensity = (0.4 + nightFactor * 2.8) * Math.max(0.25, 1 - dmgRatio * 0.65) * flicker;
+    this.headBeamMat.opacity =
+      this.occupied && nightFactor > 0.25
+        ? (nightFactor - 0.25) * 0.21 * Math.max(0.25, 1 - dmgRatio * 0.65) * flicker
+        : 0;
 
     this.syncTransform();
     return { impact, isDrifting, isOffroad };
   }
 
+  public syncRiderAppearance(appearance: CharacterAppearance): void {
+    if (!this.riderJacketMat || !this.riderPantsMat || !this.riderAccentMat) return;
+    const preset = OUTFIT_PRESETS.find((p) => p.id === appearance.outfitId) ?? OUTFIT_PRESETS[0];
+    const accent = ACCENT_SWATCHES.find((a) => a.id === appearance.accentId) ?? ACCENT_SWATCHES[0];
+    this.riderJacketMat.color.setHex(preset.jacketHex);
+    this.riderPantsMat.color.setHex(preset.pantsHex);
+    this.riderAccentMat.color.setHex(accent.hex);
+  }
+
+  /**
+   * Applies visible crash damage: health loss, slight body crumple tilt, and scorched paint tint.
+   */
+  public applyImpactDamage(intensity: number): number {
+    const safeInt = Math.max(0, Math.min(1.2, intensity));
+    if (safeInt < 0.22) return 0;
+    const dmg = safeInt * (this.kind === 'moto' ? 28 : 22);
+    this.health = Math.max(5, this.health - dmg);
+    const dmgFrac = 1 - this.health / 100;
+    // Subtle crumpled hood/body skew after heavy hits
+    this.damagePitchBias = Math.min(0.085, dmgFrac * 0.085);
+    const side = (Math.random() > 0.5 ? 1 : -1) * 0.015 * safeInt;
+    this.damageRollBias = Math.max(-0.07, Math.min(0.07, this.damageRollBias + side));
+    // Darken/scorch body paint slightly as damage accumulates
+    const scorch = 1 - dmgFrac * 0.42;
+    for (const m of this.paintMaterials) {
+      m.color.setHex(this.paintHex).multiplyScalar(scorch);
+    }
+    return dmg;
+  }
+
+  public repair(): void {
+    this.health = 100;
+    this.damagePitchBias = 0;
+    this.damageRollBias = 0;
+    for (const m of this.paintMaterials) {
+      m.color.setHex(this.paintHex);
+    }
+  }
+
   public syncTransform(): void {
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.heading;
-    this.bodyTiltGroup.rotation.x = this.pitchAngle;
-    this.bodyTiltGroup.rotation.z = this.rollAngle;
+    this.bodyTiltGroup.rotation.x = this.pitchAngle + this.damagePitchBias;
+    this.bodyTiltGroup.rotation.z = this.rollAngle + this.damageRollBias;
   }
 
   public getGearLabel(): string {

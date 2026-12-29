@@ -1,14 +1,48 @@
 import * as THREE from 'three';
-import { InputState } from '../types';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  ACCENT_SWATCHES,
+  CharacterAppearance,
+  DEFAULT_APPEARANCE,
+  InputState,
+  OUTFIT_PRESETS,
+} from '../types';
 import { groundHeightAt, roadDeckYAt } from '../world/terrain';
 import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
 
+const DEFAULT_CHARACTER_GLB_URL = '/models/Meshy_AI_Urban_Royalty_20261229_animate.glb';
+const TARGET_CHARACTER_HEIGHT = 1.88;
+
+// Reusable scratch math objects (zero per-frame GC allocation)
+const _qDelta = new THREE.Quaternion();
+const _qAxis = new THREE.Quaternion();
+const _qModelInv = new THREE.Quaternion();
+const _vAxis = new THREE.Vector3();
+const _boxScratch = new THREE.Box3();
+const _sizeScratch = new THREE.Vector3();
+
+// Meshy Urban Royalty GLB right-foot twist correction in parent shin (+Y) space (~55° inward)
+const RIGHT_FOOT_SHIN_FIX = -0.96;
+const _qRightFootShinFix = new THREE.Quaternion().setFromAxisAngle(
+  new THREE.Vector3(0, 1, 0),
+  RIGHT_FOOT_SHIN_FIX
+);
+const LOCO_CENTER_X_OFFSET = -0.058;
+
+interface BoneRestPose {
+  bone: THREE.Object3D;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  charQ: THREE.Quaternion;
+  charQInv: THREE.Quaternion;
+}
+
 /**
- * Composite procedural articulated 3D player character (12 distinct parts).
- * Pivoted at bottom-center (feet sit flush on groundHeightAt).
- * Implements smooth idle, walk, sprint, jump, airborne, and landing animations.
- * Note: This is a procedural articulated rig (not an external GLB skeletal mocap file).
+ * Player character controller supporting an animated GLB skeletal character
+ * (Urban Royalty, Mixamo-compatible rig with embedded Walking & Running clips)
+ * with the composite procedural character retained as an instant fallback
+ * while the model streams in or if loading fails.
  */
 export class PlayerController {
   public readonly group = new THREE.Group();
@@ -25,8 +59,12 @@ export class PlayerController {
   private vy = 0;
   private vz = 0;
   private animTime = 0;
+  private idleTime = 0;
   private landSquash = 0;
+  private disposed = false;
 
+  // Fallback procedural rig
+  private readonly proceduralRoot = new THREE.Group();
   private readonly bodyPivot = new THREE.Group();
   private readonly headGroup = new THREE.Group();
   private readonly leftArmPivot = new THREE.Group();
@@ -35,11 +73,119 @@ export class PlayerController {
   private readonly rightLegPivot = new THREE.Group();
   private phoneActive = false;
   private phoneMesh: THREE.Group | null = null;
+  private glbPhoneMesh: THREE.Group | null = null;
   private phoneBlend = 0;
+
+  // Animated GLB skeletal character state
+  private glbWrapper: THREE.Group | null = null;
+  private glbRoot: THREE.Object3D | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private walkAction: THREE.AnimationAction | null = null;
+  private runAction: THREE.AnimationAction | null = null;
+  private walkWeight = 0;
+  private runWeight = 0;
+  private airBlend = 0;
+  private jumpLeadRight = false;
+  private jumpBufferTimer = 0;
+  private coyoteTimer = 0;
+  private prevJumpInput = false;
+  private groundGap = 0;
+  private glbReady = false;
+  private glbModelScale = 1;
+  private glbLoadPromise: Promise<boolean> | null = null;
+  private shadowDisc: THREE.Mesh | null = null;
+  private shadowMat: THREE.MeshBasicMaterial | null = null;
+
+  // Customization refs (procedural fallback + GLB tint)
+  private jacketMat: THREE.MeshStandardMaterial | null = null;
+  private jacketSleeveMat: THREE.MeshStandardMaterial | null = null;
+  private teeMat: THREE.MeshStandardMaterial | null = null;
+  private accentMat: THREE.MeshStandardMaterial | null = null;
+  private pantsMat: THREE.MeshStandardMaterial | null = null;
+  private shoeMat: THREE.MeshStandardMaterial | null = null;
+  private sunglassesObjects: THREE.Object3D[] = [];
+  private glbMaterials: THREE.MeshStandardMaterial[] = [];
+  private currentAppearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
+
+  // Tracked bones for drift-free breathing, jump & phone hold overlays
+  private restPoses: BoneRestPose[] = [];
+  private restPoseMap = new Map<THREE.Object3D, BoneRestPose>();
+  private hipsBone: THREE.Object3D | null = null;
+  private spineBone: THREE.Object3D | null = null;
+  private spine1Bone: THREE.Object3D | null = null;
+  private headBone: THREE.Object3D | null = null;
+  private leftArmBone: THREE.Object3D | null = null;
+  private leftForeArmBone: THREE.Object3D | null = null;
+  private rightArmBone: THREE.Object3D | null = null;
+  private rightForeArmBone: THREE.Object3D | null = null;
+  private rightHandBone: THREE.Object3D | null = null;
+  private leftUpLegBone: THREE.Object3D | null = null;
+  private leftLegBone: THREE.Object3D | null = null;
+  private leftFootBone: THREE.Object3D | null = null;
+  private rightUpLegBone: THREE.Object3D | null = null;
+  private rightLegBone: THREE.Object3D | null = null;
+  private rightFootBone: THREE.Object3D | null = null;
 
   constructor(contactShadowTex: THREE.Texture) {
     this.buildCharacterModel(contactShadowTex);
     this.resetAt(0, 0);
+  }
+
+  private createPhoneProp(): THREE.Group {
+    const phoneGrp = new THREE.Group();
+    const phoneBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.068, 0.138, 0.009),
+      new THREE.MeshStandardMaterial({ color: 0x101319, roughness: 0.28, metalness: 0.78 })
+    );
+
+    // Subtle dark OLED screen with crisp minimal app-grid UI (no harsh solid neon green block)
+    let screenMat: THREE.MeshBasicMaterial;
+    if (typeof document !== 'undefined') {
+      const cv = document.createElement('canvas');
+      cv.width = 96;
+      cv.height = 192;
+      const ctx = cv.getContext('2d');
+      if (ctx) {
+        const grad = ctx.createLinearGradient(0, 0, 0, 192);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(1, '#111827');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 96, 192);
+        // Top status bar
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(10, 10, 26, 5);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(70, 10, 16, 5);
+        // Subtle app tiles
+        const tileColors = ['#e53945', '#38bdf8', '#22c55e', '#f59e0b', '#6366f1', '#14b8a6'];
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 3; c++) {
+            ctx.fillStyle = tileColors[r * 3 + c];
+            ctx.fillRect(12 + c * 26, 36 + r * 28, 18, 18);
+          }
+        }
+        // Bottom glowing dock strip
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(10, 158, 76, 22);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(18, 164, 10, 10);
+        ctx.fillStyle = '#e53945';
+        ctx.fillRect(43, 164, 10, 10);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(68, 164, 10, 10);
+      }
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      screenMat = new THREE.MeshBasicMaterial({ map: tex });
+    } else {
+      screenMat = new THREE.MeshBasicMaterial({ color: 0x162436 });
+    }
+
+    const phoneScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.126), screenMat);
+    phoneScreen.position.z = 0.0052;
+    phoneGrp.add(phoneBody, phoneScreen);
+    phoneGrp.visible = false;
+    return phoneGrp;
   }
 
   private buildCharacterModel(shadowTex: THREE.Texture): void {
@@ -97,8 +243,17 @@ export class PlayerController {
       clearcoatRoughness: 0.08,
     });
 
+    this.jacketMat = jacketMat;
+    this.jacketSleeveMat = jacketSleeveMat;
+    this.teeMat = teeMat;
+    this.accentMat = crimsonAccent;
+    this.pantsMat = pantsMat;
+    this.shoeMat = shoeMat;
+
+    this.group.add(this.proceduralRoot);
+
     this.bodyPivot.position.y = 0.94; // Hip height
-    this.group.add(this.bodyPivot);
+    this.proceduralRoot.add(this.bodyPivot);
 
     // 1. Pelvis / Belt & silver buckle
     const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.17, 0.15, 10), pantsMat);
@@ -191,6 +346,7 @@ export class PlayerController {
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.01, 0.02), silverMat);
     bridge.position.set(0, 0.2, 0.126);
     this.headGroup.add(lensL, lensR, bridge);
+    this.sunglassesObjects = [lensL, lensR, bridge];
     this.bodyPivot.add(this.headGroup);
 
     // Helper for sculpted tapered arm with cuff, watch & hand
@@ -223,20 +379,9 @@ export class PlayerController {
     this.rightArmPivot.position.set(0.265, 0.52, 0);
     makeArm(this.rightArmPivot, false);
     // Compact handheld smartphone prop (hidden until phoneActive is true)
-    const phoneGrp = new THREE.Group();
-    const phoneBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.085, 0.165, 0.016),
-      new THREE.MeshStandardMaterial({ color: 0x0b0d12, roughness: 0.25, metalness: 0.75 })
-    );
-    const phoneScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.072, 0.142),
-      new THREE.MeshBasicMaterial({ color: 0x22c55e })
-    );
-    phoneScreen.position.z = 0.009;
-    phoneGrp.add(phoneBody, phoneScreen);
+    const phoneGrp = this.createPhoneProp();
     phoneGrp.position.set(0, -0.585, 0.085);
     phoneGrp.rotation.set(-0.35, Math.PI, 0);
-    phoneGrp.visible = false;
     this.phoneMesh = phoneGrp;
     this.rightArmPivot.add(phoneGrp);
     this.bodyPivot.add(this.rightArmPivot);
@@ -269,18 +414,254 @@ export class PlayerController {
     this.bodyPivot.add(this.rightLegPivot);
 
     // 6. Soft contact shadow disc grounded beneath sneakers
-    const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.22, 1.22),
-      new THREE.MeshBasicMaterial({
-        map: shadowTex,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.58,
-      })
-    );
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.58,
+    });
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.22, 1.22), shadowMat);
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.04;
+    this.shadowDisc = shadow;
+    this.shadowMat = shadowMat;
     this.group.add(shadow);
+  }
+
+  /**
+   * Applies outfit preset, accent color, and sunglasses toggle live
+   * across both the procedural fallback rig and loaded GLB model materials.
+   */
+  public applyAppearance(appearance: CharacterAppearance): void {
+    this.currentAppearance = { ...appearance };
+    const preset = OUTFIT_PRESETS.find((p) => p.id === appearance.outfitId) ?? OUTFIT_PRESETS[0];
+    const accent = ACCENT_SWATCHES.find((a) => a.id === appearance.accentId) ?? ACCENT_SWATCHES[0];
+
+    this.jacketMat?.color.setHex(preset.jacketHex);
+    this.jacketSleeveMat?.color.setHex(preset.sleeveHex);
+    this.teeMat?.color.setHex(preset.teeHex);
+    this.pantsMat?.color.setHex(preset.pantsHex);
+    this.shoeMat?.color.setHex(preset.shoeHex);
+    this.accentMat?.color.setHex(accent.hex);
+
+    for (let i = 0; i < this.sunglassesObjects.length; i++) {
+      this.sunglassesObjects[i].visible = appearance.sunglasses;
+    }
+    for (let i = 0; i < this.glbMaterials.length; i++) {
+      this.glbMaterials[i].color.setHex(preset.glbTintHex);
+    }
+  }
+
+  /**
+   * Asynchronously loads the custom rigged GLB player character and binds its
+   * embedded Walking & Running clips via AnimationMixer.
+   */
+  public loadCharacterModel(
+    maxAnisotropy = 4,
+    url = DEFAULT_CHARACTER_GLB_URL
+  ): Promise<boolean> {
+    if (this.glbLoadPromise) return this.glbLoadPromise;
+
+    this.glbLoadPromise = new Promise<boolean>((resolve) => {
+      const loader = new GLTFLoader();
+      loader.load(
+        url,
+        (gltf) => {
+          if (this.disposed) {
+            this.disposeObjectTree(gltf.scene);
+            resolve(false);
+            return;
+          }
+
+          const model = gltf.scene;
+          const wrapper = new THREE.Group();
+          wrapper.add(model);
+
+          // Enable shadows, anisotropy & disable frustum culling on SkinnedMesh
+          model.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh) {
+              const mesh = child as THREE.Mesh;
+              mesh.castShadow = true;
+              mesh.receiveShadow = true;
+              if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+                mesh.frustumCulled = false;
+              }
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              for (const mat of mats) {
+                if (!mat) continue;
+                const std = mat as THREE.MeshStandardMaterial;
+                if (std.map) {
+                  std.map.colorSpace = THREE.SRGBColorSpace;
+                  std.map.anisotropy = maxAnisotropy;
+                }
+                if (std.normalMap) {
+                  std.normalMap.anisotropy = maxAnisotropy;
+                }
+                if (std.roughnessMap) {
+                  std.roughnessMap.anisotropy = maxAnisotropy;
+                }
+                if (std.metalnessMap) {
+                  std.metalnessMap.anisotropy = maxAnisotropy;
+                }
+                if (typeof std.envMapIntensity === 'number') {
+                  std.envMapIntensity = 0.85;
+                }
+                if (std.color && !this.glbMaterials.includes(std)) {
+                  this.glbMaterials.push(std);
+                }
+                std.needsUpdate = true;
+              }
+            }
+          });
+          this.applyAppearance(this.currentAppearance);
+
+          // Normalize height & ground bottom-center flush at y = 0
+          wrapper.updateMatrixWorld(true);
+          _boxScratch.setFromObject(model);
+          _boxScratch.getSize(_sizeScratch);
+          if (_sizeScratch.y > 0.2 && _sizeScratch.y < 20) {
+            const scale = TARGET_CHARACTER_HEIGHT / _sizeScratch.y;
+            this.glbModelScale = scale;
+            model.scale.setScalar(scale);
+            model.updateMatrixWorld(true);
+            _boxScratch.setFromObject(model);
+            model.position.y -= _boxScratch.min.y;
+          }
+
+          // Locate Mixamo-compatible bones (GLTFLoader strips ':' so 'mixamorig:Hips' becomes 'mixamorigHips')
+          const normalizeBoneName = (raw: string): string =>
+            raw.replace(/^mixamorig:?/i, '').replace(/^armature:?/i, '').toLowerCase();
+
+          const findBone = (name: string): THREE.Object3D | null => {
+            const target = name.toLowerCase();
+            let found: THREE.Object3D | null = null;
+            model.traverse((obj) => {
+              if (found) return;
+              if (normalizeBoneName(obj.name) === target) {
+                found = obj;
+              }
+            });
+            return found;
+          };
+
+          this.hipsBone = findBone('Hips');
+          this.spineBone = findBone('Spine');
+          this.spine1Bone = findBone('Spine1');
+          this.headBone = findBone('Head');
+          this.leftArmBone = findBone('LeftArm');
+          this.leftForeArmBone = findBone('LeftForeArm');
+          this.rightArmBone = findBone('RightArm');
+          this.rightForeArmBone = findBone('RightForeArm');
+          this.leftUpLegBone = findBone('LeftUpLeg');
+          this.leftLegBone = findBone('LeftLeg');
+          this.leftFootBone = findBone('LeftFoot');
+          this.rightUpLegBone = findBone('RightUpLeg');
+          this.rightLegBone = findBone('RightLeg');
+          this.rightFootBone = findBone('RightFoot');
+          this.rightHandBone = findBone('RightHand');
+
+          const trackedBones = [
+            this.hipsBone,
+            this.spineBone,
+            this.spine1Bone,
+            this.headBone,
+            this.leftArmBone,
+            this.leftForeArmBone,
+            this.rightArmBone,
+            this.rightForeArmBone,
+            this.rightHandBone,
+            this.leftUpLegBone,
+            this.leftLegBone,
+            this.leftFootBone,
+            this.rightUpLegBone,
+            this.rightLegBone,
+            this.rightFootBone,
+          ];
+          model.updateMatrixWorld(true);
+          model.getWorldQuaternion(_qModelInv).invert();
+          this.restPoses = [];
+          this.restPoseMap.clear();
+          for (const bone of trackedBones) {
+            if (!bone) continue;
+            const rawPos = bone.position.clone();
+            const rawQuat = bone.quaternion.clone();
+            // Compute RightFoot's character-space frame after straightening so jump ankle bend goes straight forward/back
+            if (bone === this.rightFootBone) {
+              bone.quaternion.premultiply(_qRightFootShinFix);
+              model.updateMatrixWorld(true);
+            }
+            const charQ = new THREE.Quaternion();
+            bone.getWorldQuaternion(charQ).premultiply(_qModelInv);
+            bone.quaternion.copy(rawQuat);
+            const entry: BoneRestPose = {
+              bone,
+              pos: rawPos,
+              quat: rawQuat,
+              charQ,
+              charQInv: charQ.clone().invert(),
+            };
+            this.restPoses.push(entry);
+            this.restPoseMap.set(bone, entry);
+          }
+
+          // Attach handheld phone prop inside RightHand curled palm (solved against GLB bone hierarchy
+          // so the bottom clears the wrist and the OLED screen faces straight toward the character's eyes).
+          if (this.rightHandBone) {
+            const glbPhone = this.createPhoneProp();
+            glbPhone.position.set(0.024, 0.111, 0.03);
+            glbPhone.rotation.set(0.027, 1.336, -0.783, 'XYZ');
+            glbPhone.visible = false;
+            this.rightHandBone.add(glbPhone);
+            this.glbPhoneMesh = glbPhone;
+          }
+
+          // Bind embedded animations (Walking & Running)
+          if (gltf.animations.length > 0) {
+            const mixer = new THREE.AnimationMixer(model);
+            const walkClip =
+              THREE.AnimationClip.findByName(gltf.animations, 'Walking') ||
+              gltf.animations.find((c) => /walk/i.test(c.name)) ||
+              null;
+            const runClip =
+              THREE.AnimationClip.findByName(gltf.animations, 'Running') ||
+              gltf.animations.find((c) => /run|sprint/i.test(c.name)) ||
+              null;
+
+            if (walkClip) {
+              const action = mixer.clipAction(walkClip);
+              action.loop = THREE.LoopRepeat;
+              action.enabled = true;
+              action.setEffectiveWeight(0);
+              action.play();
+              this.walkAction = action;
+            }
+            if (runClip) {
+              const action = mixer.clipAction(runClip);
+              action.loop = THREE.LoopRepeat;
+              action.enabled = true;
+              action.setEffectiveWeight(0);
+              action.play();
+              this.runAction = action;
+            }
+            this.mixer = mixer;
+          }
+
+          this.glbRoot = model;
+          this.glbWrapper = wrapper;
+          this.group.add(wrapper);
+          this.proceduralRoot.visible = false;
+          this.glbReady = true;
+          resolve(true);
+        },
+        undefined,
+        (err) => {
+          console.warn('[PlayerController] Could not load GLB character, keeping procedural fallback:', err);
+          resolve(false);
+        }
+      );
+    });
+
+    return this.glbLoadPromise;
   }
 
   public resetAt(x: number, z: number): void {
@@ -292,7 +673,20 @@ export class PlayerController {
     this.vy = 0;
     this.vz = 0;
     this.isGrounded = true;
+    this.coyoteTimer = 0.14;
+    this.jumpBufferTimer = 0;
+    this.groundGap = 0;
+    if (this.shadowDisc && this.shadowMat) {
+      this.shadowDisc.position.y = 0.04;
+      this.shadowDisc.scale.set(1, 1, 1);
+      this.shadowMat.opacity = 0.58;
+    }
     this.syncTransform();
+  }
+
+  /** Buffers a jump request so even rapid taps between frames always fire (standing, walking, or running). */
+  public queueJump(): void {
+    this.jumpBufferTimer = 0.18;
   }
 
   public setVisible(v: boolean): void {
@@ -302,8 +696,20 @@ export class PlayerController {
 
   public setPhoneActive(active: boolean): void {
     this.phoneActive = active;
-    if (this.phoneMesh) {
-      this.phoneMesh.visible = active;
+    if (!active && this.glbPhoneMesh) {
+      this.glbPhoneMesh.visible = false;
+    }
+    if (!active && this.phoneMesh) {
+      this.phoneMesh.visible = false;
+    }
+  }
+
+  /** Updates idle breathing/animations gently when gameplay controls are paused (e.g. menu or modal). */
+  public updateIdle(dt: number): void {
+    if (!this.visible) return;
+    if (this.glbReady) {
+      this.speed = THREE.MathUtils.damp(this.speed, 0, 10, dt);
+      this.updateGlbAnimation(dt);
     }
   }
 
@@ -311,9 +717,20 @@ export class PlayerController {
     dt: number,
     input: InputState,
     cameraYaw: number,
-    world: WorldManager
+    world: WorldManager,
+    dynamicCheck?: (x: number, z: number, radius: number) => { hit: boolean; pushX: number; pushZ: number }
   ): { moved: boolean; sprinting: boolean } {
     if (!this.visible) return { moved: false, sprinting: false };
+
+    // Invalid state safety recovery (prevents physics NaN propagation)
+    if (!Number.isFinite(this.x) || !Number.isFinite(this.z) || !Number.isFinite(this.y)) {
+      this.resetAt(0, 12);
+    }
+    if (!Number.isFinite(this.vx) || !Number.isFinite(this.vz) || !Number.isFinite(this.vy)) {
+      this.vx = 0;
+      this.vy = 0;
+      this.vz = 0;
+    }
 
     // Combine keyboard & mobile joystick relative to camera yaw
     const moveFwd = input.forward - input.backward + input.joyY;
@@ -349,36 +766,74 @@ export class PlayerController {
     this.vx = THREE.MathUtils.damp(this.vx, targetVx, accelRate, dt);
     this.vz = THREE.MathUtils.damp(this.vz, targetVz, accelRate, dt);
 
-    // Jump impulse
-    if (input.jump && this.isGrounded) {
-      this.vy = 8.4;
+    // Jump buffering & coyote time (guarantees crisp jumps while standing, walking, or sprinting)
+    if (input.jump && !this.prevJumpInput) {
+      this.jumpBufferTimer = 0.18;
+    } else if (input.jump && this.isGrounded) {
+      this.jumpBufferTimer = Math.max(this.jumpBufferTimer, 0.06);
+    }
+    this.prevJumpInput = input.jump;
+    this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+    this.coyoteTimer = this.isGrounded ? 0.14 : Math.max(0, this.coyoteTimer - dt);
+
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.vy = 8.8;
       this.isGrounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+      this.jumpLeadRight = !this.jumpLeadRight;
     }
 
-    // Gravity
-    this.vy -= 21.5 * dt;
+    // Gravity (clamped terminal velocity to prevent tunneling on lag spikes)
+    this.vy = Math.max(-38, this.vy - 21.5 * dt);
 
-    // Horizontal move + building AABB sliding collision
-    let nextX = clampToWorld(this.x + this.vx * dt);
-    let nextZ = clampToWorld(this.z + this.vz * dt);
-    const col = world.resolveCollisions(nextX, nextZ, 0.55, this.y);
-    nextX = col.x;
-    nextZ = col.z;
+    // Substepped horizontal movement + building/vehicle/NPC collision + corner relaxation
+    const playerRadius = 0.55;
+    const dxTotal = this.vx * dt;
+    const dzTotal = this.vz * dt;
+    const stepDist = Math.hypot(dxTotal, dzTotal);
+    const substeps = Math.max(1, Math.min(4, Math.ceil(stepDist / 0.36)));
+    let nextX = this.x;
+    let nextZ = this.z;
 
-    this.x = nextX;
-    this.z = nextZ;
+    for (let s = 0; s < substeps; s++) {
+      nextX = clampToWorld(nextX + dxTotal / substeps);
+      nextZ = clampToWorld(nextZ + dzTotal / substeps);
+
+      const col = world.resolveCollisions(nextX, nextZ, playerRadius, this.y);
+      nextX = col.x;
+      nextZ = col.z;
+
+      if (dynamicCheck) {
+        const dyn = dynamicCheck(nextX, nextZ, playerRadius);
+        if (dyn.hit) {
+          nextX = clampToWorld(nextX + dyn.pushX);
+          nextZ = clampToWorld(nextZ + dyn.pushZ);
+          // Re-resolve buildings so dynamic push never shoves player into a wall
+          const colAfter = world.resolveCollisions(nextX, nextZ, playerRadius, this.y);
+          nextX = colAfter.x;
+          nextZ = colAfter.z;
+        }
+      }
+    }
+
+    // Second relaxation pass eliminates snagging in sharp inside corners
+    const finalCol = world.resolveCollisions(nextX, nextZ, playerRadius, this.y);
+    this.x = clampToWorld(finalCol.x);
+    this.z = clampToWorld(finalCol.z);
 
     // Ground height contact (support road deck offset slightly above bare terrain)
     const onRoad = world.roads.isPointOnRoad(this.x, this.z, 3.0);
-    const baseGround = onRoad
+    const rawGround = onRoad
       ? roadDeckYAt(this.x, this.z) + 0.1
       : Math.max(WATER_LEVEL + 0.15, groundHeightAt(this.x, this.z));
+    const baseGround = Number.isFinite(rawGround) ? rawGround : WATER_LEVEL + 0.3;
 
     const wasGrounded = this.isGrounded;
     this.y += this.vy * dt;
     if (this.y <= baseGround) {
-      if (!wasGrounded && this.vy < -3.5) {
-        this.landSquash = 1.0;
+      if (!wasGrounded && this.vy < -3.0) {
+        this.landSquash = Math.min(1, Math.abs(this.vy) / 11.5);
       }
       this.y = baseGround;
       this.vy = 0;
@@ -386,25 +841,252 @@ export class PlayerController {
     } else if (this.y - baseGround > 0.28) {
       this.isGrounded = false;
     }
+    this.groundGap = Math.max(0, this.y - baseGround);
+
+    // Keep contact shadow anchored on the ground below the player and softened by height
+    if (this.shadowDisc && this.shadowMat) {
+      this.shadowDisc.position.y = 0.04 - this.groundGap;
+      const gapT = THREE.MathUtils.clamp(this.groundGap / 3.2, 0, 1);
+      const s = 1 - gapT * 0.42;
+      this.shadowDisc.scale.set(s, s, 1);
+      this.shadowMat.opacity = 0.58 * (1 - gapT * 0.65);
+    }
 
     this.speed = Math.hypot(this.vx, this.vz);
-    this.updateAnimation(dt);
+    if (this.glbReady) {
+      this.updateGlbAnimation(dt);
+    } else {
+      this.updateProceduralAnimation(dt);
+    }
     this.syncTransform();
 
     return { moved: this.isGrounded && this.speed > 0.7, sprinting: this.isSprinting };
   }
 
-  private updateAnimation(dt: number): void {
+  /**
+   * Rotates a bone around a character-space axis (+X = left/pitch, +Y = up/yaw, +Z = forward/roll)
+   * using the bone's precomputed rest orientation so Mixamo/Blender local bone twists never matter.
+   */
+  private rotateBoneChar(
+    bone: THREE.Object3D | null,
+    ax: number,
+    ay: number,
+    az: number,
+    angle: number
+  ): void {
+    if (!bone || Math.abs(angle) < 0.0005) return;
+    const rp = this.restPoseMap.get(bone);
+    if (!rp) return;
+    _vAxis.set(ax, ay, az);
+    _qAxis.setFromAxisAngle(_vAxis, angle);
+    // deltaLocal = charQInv * qAxis * charQ
+    _qDelta.copy(rp.charQInv).multiply(_qAxis).multiply(rp.charQ);
+    bone.quaternion.multiply(_qDelta);
+  }
+
+  private updateGlbAnimation(dt: number): void {
+    this.idleTime += dt * 1.9;
+    this.landSquash = THREE.MathUtils.damp(this.landSquash, 0, 8.5, dt);
+    this.phoneBlend = THREE.MathUtils.damp(this.phoneBlend, this.phoneActive ? 1 : 0, 11, dt);
+    this.airBlend = THREE.MathUtils.damp(this.airBlend, this.isGrounded ? 0 : 1, 18, dt);
+
+    // Determine desired blend weights between relaxed idle, Walking, and Running
+    let targetWalk = 0;
+    let targetRun = 0;
+    if (this.isGrounded && this.speed > 0.35) {
+      const wantsRun = (this.isSprinting && this.speed >= 3.2) || this.speed >= 6.8;
+      if (wantsRun) {
+        targetRun = 1.0;
+      } else {
+        targetWalk = 1.0;
+      }
+    }
+
+    const blendRate = this.isGrounded ? 10 : 18;
+    this.walkWeight = THREE.MathUtils.damp(this.walkWeight, targetWalk, blendRate, dt);
+    this.runWeight = THREE.MathUtils.damp(this.runWeight, targetRun, blendRate, dt);
+
+    // Reset tracked bones to clean rest transforms before mixer evaluation so additive offsets never drift
+    for (let i = 0; i < this.restPoses.length; i++) {
+      const rp = this.restPoses[i];
+      rp.bone.position.copy(rp.pos);
+      rp.bone.quaternion.copy(rp.quat);
+    }
+
+    if (this.walkAction) {
+      this.walkAction.setEffectiveWeight(this.walkWeight);
+      this.walkAction.timeScale = THREE.MathUtils.clamp(this.speed / 4.2, 0.7, 1.35);
+    }
+    if (this.runAction) {
+      this.runAction.setEffectiveWeight(this.runWeight);
+      this.runAction.timeScale = THREE.MathUtils.clamp(this.speed / 8.8, 0.85, 1.3);
+    }
+    if (this.mixer) {
+      this.mixer.update(dt);
+    }
+
+    // Straighten the baked crooked right foot around the parent shin (+Y) axis
+    // (works uniformly for Idle, Walking, Running—even mid-kick—and Jumping without twisting the ankle sideways)
+    if (this.rightFootBone) {
+      this.rightFootBone.quaternion.premultiply(_qRightFootShinFix);
+    }
+
+    // Smoothly center the character horizontally during Walking/Running clips where Hips sit slightly +X
+    const locoWeight = Math.min(1, this.walkWeight + this.runWeight);
+    if (this.glbRoot) {
+      this.glbRoot.position.x = LOCO_CENTER_X_OFFSET * locoWeight * this.glbModelScale;
+    }
+
+    // Subtle procedural breathing layered on top when idle on ground
+    const idleWeight = Math.max(0, (1 - Math.min(1, this.walkWeight + this.runWeight)) * (1 - this.airBlend));
+    if (idleWeight > 0.02) {
+      const breath = Math.sin(this.idleTime);
+      if (this.hipsBone) {
+        this.hipsBone.position.y += breath * 0.008 * idleWeight;
+      }
+      this.rotateBoneChar(this.spineBone, 1, 0, 0, breath * 0.024 * idleWeight);
+      this.rotateBoneChar(this.headBone, 1, 0, 0, -breath * 0.014 * idleWeight);
+      this.rotateBoneChar(this.headBone, 0, 1, 0, Math.sin(this.idleTime * 0.45) * 0.03 * idleWeight);
+    }
+
+    // Multi-phase parkour jump animation (takeoff stretch -> apex tuck -> descent reach)
+    if (this.airBlend > 0.01) {
+      const ab = this.airBlend;
+      const runFactor = THREE.MathUtils.clamp(this.speed / 7.5, 0, 1);
+      // Normalized vertical progress: +1 takeoff, 0 apex, -1 falling
+      const vyNorm = THREE.MathUtils.clamp(this.vy / 7.8, -1, 1);
+      const upPhase = Math.max(0, vyNorm);       // launch
+      const downPhase = Math.max(0, -vyNorm);    // descending
+      const apexPhase = Math.max(0, 1 - Math.abs(vyNorm) * 1.15); // tucked at peak
+
+      // Lead/trail asymmetry for running jumps; symmetric athletic hop for standing jumps
+      const leadSide = this.jumpLeadRight ? 1 : -1;
+
+      // Leg pitches (around +X: thigh neg = forward/up, knee pos = bend back, foot pos = point toes)
+      const baseLeadThigh = -0.78 * upPhase - 0.96 * apexPhase - 0.36 * downPhase;
+      const baseTrailThigh = THREE.MathUtils.lerp(
+        -0.62 * upPhase - 0.84 * apexPhase - 0.24 * downPhase,
+        0.38 * upPhase - 0.56 * apexPhase - 0.14 * downPhase,
+        runFactor
+      );
+      const baseLeadKnee = 1.02 * upPhase + 1.32 * apexPhase + 0.42 * downPhase;
+      const baseTrailKnee = THREE.MathUtils.lerp(
+        0.88 * upPhase + 1.2 * apexPhase + 0.36 * downPhase,
+        0.54 * upPhase + 1.02 * apexPhase + 0.26 * downPhase,
+        runFactor
+      );
+      const leadFoot = 0.42 * upPhase + 0.22 * apexPhase - 0.2 * downPhase;
+      const trailFoot = 0.5 * upPhase + 0.26 * apexPhase - 0.16 * downPhase;
+
+      const lThigh = leadSide < 0 ? baseLeadThigh : baseTrailThigh;
+      const rThigh = leadSide > 0 ? baseLeadThigh : baseTrailThigh;
+      const lKnee = leadSide < 0 ? baseLeadKnee : baseTrailKnee;
+      const rKnee = leadSide > 0 ? baseLeadKnee : baseTrailKnee;
+      const lFoot = leadSide < 0 ? leadFoot : trailFoot;
+      const rFoot = leadSide > 0 ? leadFoot : trailFoot;
+
+      // Arms lift up on takeoff, stay out for balance at apex, flare wide while descending
+      const armOut = (0.34 * upPhase + 0.5 * apexPhase + 0.62 * downPhase) * ab;
+      const armPitchBase = -1.25 * upPhase - 0.62 * apexPhase - 0.92 * downPhase;
+      const lArmPitch = armPitchBase + (leadSide < 0 ? 0.32 : -0.28) * runFactor;
+      const rArmPitch = armPitchBase + (leadSide > 0 ? 0.32 : -0.28) * runFactor;
+      const elbowBend = (-0.78 * upPhase - 0.96 * apexPhase - 0.55 * downPhase) * ab;
+
+      // Torso & head dynamic balance
+      const spinePitch = (0.16 * upPhase + 0.24 * apexPhase + 0.12 * downPhase) * ab;
+      const spine1Pitch = (0.08 * upPhase + 0.14 * apexPhase + 0.06 * downPhase) * ab;
+      const headPitch = (-0.16 * upPhase - 0.08 * apexPhase + 0.14 * downPhase) * ab;
+
+      if (this.hipsBone) {
+        this.hipsBone.position.y += (0.03 * upPhase + 0.07 * apexPhase - 0.02 * downPhase) * ab;
+      }
+      this.rotateBoneChar(this.spineBone, 1, 0, 0, spinePitch);
+      this.rotateBoneChar(this.spine1Bone, 1, 0, 0, spine1Pitch);
+      this.rotateBoneChar(this.headBone, 1, 0, 0, headPitch);
+
+      this.rotateBoneChar(this.leftUpLegBone, 1, 0, 0, lThigh * ab);
+      this.rotateBoneChar(this.leftLegBone, 1, 0, 0, lKnee * ab);
+      this.rotateBoneChar(this.leftFootBone, 1, 0, 0, lFoot * ab);
+
+      this.rotateBoneChar(this.rightUpLegBone, 1, 0, 0, rThigh * ab);
+      this.rotateBoneChar(this.rightLegBone, 1, 0, 0, rKnee * ab);
+      this.rotateBoneChar(this.rightFootBone, 1, 0, 0, rFoot * ab);
+
+      // Left arm lifts outward (+Z), right arm lifts outward (-Z)
+      this.rotateBoneChar(this.leftArmBone, 1, 0, 0, lArmPitch * ab);
+      this.rotateBoneChar(this.leftArmBone, 0, 0, 1, armOut);
+      this.rotateBoneChar(this.leftForeArmBone, 1, 0, 0, elbowBend);
+
+      // Keep right arm readable if phone is open, otherwise full jump arm swing
+      const rightJumpMul = ab * (1 - this.phoneBlend * 0.65);
+      this.rotateBoneChar(this.rightArmBone, 1, 0, 0, rArmPitch * rightJumpMul);
+      this.rotateBoneChar(this.rightArmBone, 0, 0, 1, -armOut * (1 - this.phoneBlend * 0.65));
+      this.rotateBoneChar(this.rightForeArmBone, 1, 0, 0, elbowBend * (1 - this.phoneBlend * 0.65));
+    }
+
+    // Athletic landing crouch recovery (knees absorb impact, hips drop, torso leans forward)
+    if (this.landSquash > 0.01 && this.isGrounded) {
+      const sq = this.landSquash;
+      if (this.hipsBone) {
+        this.hipsBone.position.y -= 0.22 * sq;
+      }
+      this.rotateBoneChar(this.spineBone, 1, 0, 0, 0.26 * sq);
+      this.rotateBoneChar(this.headBone, 1, 0, 0, -0.14 * sq);
+      this.rotateBoneChar(this.leftUpLegBone, 1, 0, 0, -0.5 * sq);
+      this.rotateBoneChar(this.leftLegBone, 1, 0, 0, 0.9 * sq);
+      this.rotateBoneChar(this.leftFootBone, 1, 0, 0, -0.4 * sq);
+      this.rotateBoneChar(this.rightUpLegBone, 1, 0, 0, -0.5 * sq);
+      this.rotateBoneChar(this.rightLegBone, 1, 0, 0, 0.9 * sq);
+      this.rotateBoneChar(this.rightFootBone, 1, 0, 0, -0.4 * sq);
+      this.rotateBoneChar(this.leftArmBone, 1, 0, 0, -0.42 * sq);
+      this.rotateBoneChar(this.leftArmBone, 0, 0, 1, 0.28 * sq);
+      this.rotateBoneChar(this.rightArmBone, 1, 0, 0, -0.42 * sq * (1 - this.phoneBlend * 0.7));
+      this.rotateBoneChar(this.rightArmBone, 0, 0, 1, -0.28 * sq * (1 - this.phoneBlend * 0.7));
+    }
+
+    // Natural right-hand phone raise, palm supination & head gaze (solved against GLB bone frames)
+    if (this.glbPhoneMesh) {
+      this.glbPhoneMesh.visible = this.phoneBlend > 0.12;
+      if (this.glbPhoneMesh.visible) {
+        const s = Math.min(1, (this.phoneBlend - 0.12) / 0.35);
+        this.glbPhoneMesh.scale.setScalar(0.65 + 0.35 * s);
+      }
+    }
+    if (this.phoneBlend > 0.01) {
+      const pb = this.phoneBlend;
+      this.rotateBoneChar(this.rightArmBone, 1, 0, 0, -0.58 * pb);
+      this.rotateBoneChar(this.rightArmBone, 0, 0, 1, 0.14 * pb);
+      this.rotateBoneChar(this.rightForeArmBone, 1, 0, 0, -1.05 * pb);
+      this.rotateBoneChar(this.rightForeArmBone, 0, 1, 0, -0.22 * pb);
+      this.rotateBoneChar(this.rightHandBone, 0, 0, 1, 0.35 * pb);
+      this.rotateBoneChar(this.rightHandBone, 1, 0, 0, -0.18 * pb);
+      this.rotateBoneChar(this.headBone, 1, 0, 0, 0.28 * pb);
+      this.rotateBoneChar(this.headBone, 0, 1, 0, -0.12 * pb);
+    }
+
+    // Subtle squash-and-stretch & forward momentum tilt on the outer wrapper
+    if (this.glbWrapper) {
+      const takeoffStretch = !this.isGrounded ? Math.max(0, THREE.MathUtils.clamp(this.vy / 8.5, 0, 1)) * 0.045 : 0;
+      const squashY = 1 - this.landSquash * 0.06 + takeoffStretch;
+      const stretchXZ = 1 + this.landSquash * 0.04 - takeoffStretch * 0.5;
+      this.glbWrapper.scale.set(stretchXZ, squashY, stretchXZ);
+      const targetPitch = !this.isGrounded ? 0.06 : Math.min(1, this.speed / 10) * 0.05;
+      this.glbWrapper.rotation.x = THREE.MathUtils.damp(this.glbWrapper.rotation.x, targetPitch, 9, dt);
+    }
+  }
+
+  private updateProceduralAnimation(dt: number): void {
     this.landSquash = THREE.MathUtils.damp(this.landSquash, 0, 9, dt);
     const speedNorm = Math.min(1, this.speed / 10);
 
     if (!this.isGrounded) {
-      // Airborne tuck pose
-      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, 0.45, 10, dt);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, -0.35, 10, dt);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.75, 10, dt);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.75, 10, dt);
-      this.bodyPivot.rotation.x = THREE.MathUtils.damp(this.bodyPivot.rotation.x, 0.12, 8, dt);
+      const vyNorm = THREE.MathUtils.clamp(this.vy / 8, -1, 1);
+      const tuck = 1 - Math.abs(vyNorm) * 0.45;
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -0.65 * tuck - 0.15, 11, dt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0.42 * tuck + 0.12, 11, dt);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -1.15 - 0.2 * vyNorm, 11, dt);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.95 - 0.2 * vyNorm, 11, dt);
+      this.bodyPivot.rotation.x = THREE.MathUtils.damp(this.bodyPivot.rotation.x, 0.18, 9, dt);
       return;
     }
 
@@ -433,10 +1115,13 @@ export class PlayerController {
 
     // Smooth right-arm phone-raise animation when smartphone is open on foot
     this.phoneBlend = THREE.MathUtils.damp(this.phoneBlend, this.phoneActive ? 1 : 0, 12, dt);
+    if (this.phoneMesh) {
+      this.phoneMesh.visible = this.phoneBlend > 0.12;
+    }
     if (this.phoneBlend > 0.005) {
-      const targetArmX = -1.32;
-      const targetArmZ = -0.34;
-      const targetHeadX = 0.22;
+      const targetArmX = -1.25;
+      const targetArmZ = -0.22;
+      const targetHeadX = 0.26;
       this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(
         this.rightArmPivot.rotation.x,
         targetArmX,
@@ -457,5 +1142,34 @@ export class PlayerController {
   public syncTransform(): void {
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.heading;
+  }
+
+  private disposeObjectTree(root: THREE.Object3D): void {
+    root.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const std = mat as THREE.MeshStandardMaterial;
+          std.map?.dispose();
+          std.normalMap?.dispose();
+          std.roughnessMap?.dispose();
+          std.metalnessMap?.dispose();
+          std.dispose();
+        }
+      }
+    });
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    if (this.mixer && this.glbRoot) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.glbRoot);
+      this.mixer = null;
+    }
+    this.disposeObjectTree(this.group);
   }
 }

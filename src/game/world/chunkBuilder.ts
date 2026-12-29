@@ -719,7 +719,15 @@ function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX:
     const hangarRoof = new THREE.Mesh(sharedUnitBox, mats.roofMat);
     hangarRoof.position.set(-76, 16, -52);
     hangarRoof.scale.set(45, 1.0, 37);
-    tower.add(concourse, glassFront, terminalRoof, hangar, hangarRoof);
+    // Airport radar mast & dish flanking control tower
+    const radarMast = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    radarMast.position.set(16, 0, -48);
+    radarMast.scale.set(2.2, 26, 2.2);
+    const radarDish = new THREE.Mesh(sharedUnitBox, mats.kerbWhiteMat);
+    radarDish.position.set(16, 26.2, -48);
+    radarDish.rotation.y = 0.6;
+    radarDish.scale.set(10, 2.8, 1.2);
+    tower.add(concourse, glassFront, terminalRoof, hangar, hangarRoof, radarMast, radarDish);
 
     group.add(tower);
   }
@@ -767,6 +775,44 @@ function addSpecialDistrictLandmarks(
       boom.position.set(craneX, deckY + 26, craneZ + 12);
       boom.scale.set(20, 2.4, 48);
       group.add(legL, legR, boom);
+    }
+
+    // Moored cargo container ship alongside the west harbor berth
+    const shipX = marinaLx - 155;
+    const shipZ = marinaLz + 78;
+    const shipHull = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    shipHull.position.set(shipX, WATER_LEVEL - 0.6, shipZ);
+    shipHull.scale.set(20, 7.2, 108);
+    const shipKeel = new THREE.Mesh(sharedUnitBox, mats.kerbRedMat);
+    shipKeel.position.set(shipX, WATER_LEVEL - 0.4, shipZ);
+    shipKeel.scale.set(20.6, 2.4, 109);
+    const shipBridge = new THREE.Mesh(sharedUnitBox, mats.kerbWhiteMat);
+    shipBridge.position.set(shipX, WATER_LEVEL + 6.6, shipZ - 36);
+    shipBridge.scale.set(17, 14, 16);
+    const shipGlass = new THREE.Mesh(sharedUnitBox, mats.tintedGlassMat);
+    shipGlass.position.set(shipX, WATER_LEVEL + 16.4, shipZ - 27.9);
+    shipGlass.scale.set(14.5, 2.6, 0.5);
+    group.add(shipHull, shipKeel, shipBridge, shipGlass);
+    const shipMats = [mats.kerbRedMat, mats.neonCyanMat, mats.craneYellowMat, mats.neonGreenMat];
+    for (let r = 0; r < 5; r++) {
+      for (let c = -1; c <= 1; c++) {
+        const stack = new THREE.Mesh(sharedUnitBox, shipMats[(r + c + 4) % shipMats.length]);
+        stack.position.set(shipX + c * 4.8, WATER_LEVEL + 6.6, shipZ - 14 + r * 12.5);
+        stack.scale.set(4.1, 3.2 + ((r + c) & 1) * 2.8, 10.6);
+        group.add(stack);
+      }
+    }
+
+    // Channel navigation buoys (red port / green starboard)
+    for (let b = 0; b < 2; b++) {
+      const bz = marinaLz + 148 + b * 75;
+      const bRed = new THREE.Mesh(sharedUnitBox, mats.kerbRedMat);
+      bRed.position.set(marinaLx - 56, WATER_LEVEL - 0.1, bz);
+      bRed.scale.set(1.8, 2.6, 1.8);
+      const bGreen = new THREE.Mesh(sharedUnitBox, mats.neonGreenMat);
+      bGreen.position.set(marinaLx + 56, WATER_LEVEL - 0.1, bz);
+      bGreen.scale.set(1.8, 2.6, 1.8);
+      group.add(bRed, bGreen);
     }
   }
 
@@ -905,8 +951,42 @@ function addSpecialDistrictLandmarks(
     const dome = new THREE.Mesh(sharedUnitBox, mats.kerbRedMat);
     dome.position.y = 36.5;
     dome.scale.set(5.4, 1.8, 5.4);
-    lh.add(deck, tower, stripe, lantern, dome);
+    const keeper = new THREE.Mesh(sharedUnitBox, mats.hospitalWallMat);
+    keeper.position.set(9.5, 2.2, 0);
+    keeper.scale.set(8.5, 4.6, 6.2);
+    const keeperRoof = new THREE.Mesh(sharedUnitBox, mats.kerbRedMat);
+    keeperRoof.position.set(9.5, 6.8, 0);
+    keeperRoof.scale.set(9.2, 1.1, 7.0);
+    const beaconGlow = new THREE.Mesh(sharedUnitBox, mats.neonAmberMat);
+    beaconGlow.position.y = 33.8;
+    beaconGlow.scale.set(6.4, 1.4, 6.4);
+    lh.add(deck, tower, stripe, lantern, beaconGlow, dome, keeper, keeperRoof);
     group.add(lh);
+  }
+
+  // 7. Scenic Wooden Viewing Pier on the South Shore of Crater Lake (0, -2860)
+  const lakePierLx = 0 - centerX;
+  const lakePierLz = -2905 - centerZ;
+  if (Math.abs(lakePierLx) < CHUNK_SIZE * 0.65 && Math.abs(lakePierLz) < CHUNK_SIZE * 0.65) {
+    const pierDeck = new THREE.Mesh(sharedUnitBox, mats.woodDeckMat);
+    pierDeck.position.set(lakePierLx, WATER_LEVEL + 0.6, lakePierLz - 24);
+    pierDeck.scale.set(8.5, 0.55, 68);
+    const railL = new THREE.Mesh(sharedUnitBox, mats.woodDeckMat);
+    railL.position.set(lakePierLx - 4.0, WATER_LEVEL + 1.15, lakePierLz - 24);
+    railL.scale.set(0.32, 0.95, 68);
+    const railR = railL.clone();
+    railR.position.x = lakePierLx + 4.0;
+    const dockLampL = new THREE.Mesh(sharedUnitBox, mats.lampBulbMat);
+    dockLampL.position.set(lakePierLx - 3.6, WATER_LEVEL + 3.2, lakePierLz - 56);
+    dockLampL.scale.set(0.7, 0.7, 0.7);
+    const dockLampR = dockLampL.clone();
+    dockLampR.position.x = lakePierLx + 3.6;
+    const dockPostL = new THREE.Mesh(sharedUnitBox, mats.lampPoleMat);
+    dockPostL.position.set(lakePierLx - 3.6, WATER_LEVEL + 1.0, lakePierLz - 56);
+    dockPostL.scale.set(0.24, 2.2, 0.24);
+    const dockPostR = dockPostL.clone();
+    dockPostR.position.x = lakePierLx + 3.6;
+    group.add(pierDeck, railL, railR, dockLampL, dockLampR, dockPostL, dockPostR);
   }
 }
 
@@ -1136,8 +1216,8 @@ export function buildChunk(
     district.zoneType === 'core';
 
   for (const s of chunkRoads) {
-    // Sample along segment so mountain/hill roads conform smoothly to groundHeightAt
-    const subSteps = Math.max(1, Math.ceil(s.length / 75));
+    // Sample every 32m along segment so rolling hills never poke through and roads stay continuous
+    const subSteps = Math.max(1, Math.ceil(s.length / 32));
     const dx = s.bx - s.ax;
     const dz = s.bz - s.az;
     const angle = Math.atan2(dx, dz);
@@ -1148,12 +1228,12 @@ export function buildChunk(
       const mx = s.ax + dx * (t0 + t1) * 0.5;
       const mz = s.az + dz * (t0 + t1) * 0.5;
 
-      // Only spawn sub-strip inside or overlapping this chunk to prevent duplicate overlap
+      // Include slightly beyond chunk boundary to eliminate seams between streaming chunks
       if (
-        mx < center.x - CHUNK_SIZE * 0.58 ||
-        mx > center.x + CHUNK_SIZE * 0.58 ||
-        mz < center.z - CHUNK_SIZE * 0.58 ||
-        mz > center.z + CHUNK_SIZE * 0.58
+        mx < center.x - CHUNK_SIZE * 0.62 ||
+        mx > center.x + CHUNK_SIZE * 0.62 ||
+        mz < center.z - CHUNK_SIZE * 0.62 ||
+        mz > center.z + CHUNK_SIZE * 0.62
       ) {
         continue;
       }
@@ -1162,14 +1242,15 @@ export function buildChunk(
       const z0 = s.az + dz * t0;
       const x1 = s.ax + dx * t1;
       const z1 = s.az + dz * t1;
-      const y0 = roadDeckYAt(x0, z0);
-      const y1 = roadDeckYAt(x1, z1);
+      const y0 = roadDeckYAt(x0, z0) + 0.12;
+      const y1 = roadDeckYAt(x1, z1) + 0.12;
       const my = (y0 + y1) * 0.5;
-      const segLen = Math.hypot(x1 - x0, z1 - z0) + 1.8; // slight overlap eliminates intersection seams
+      const segLen = Math.hypot(x1 - x0, z1 - z0) + 2.6; // overlap eliminates intersection/chunk seams
       const pitch = -Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
-      const isBridge = groundHeightAt(mx, mz) < WATER_LEVEL + 0.35;
+      const minGroundY = Math.min(groundHeightAt(x0, z0), groundHeightAt(mx, mz), groundHeightAt(x1, z1));
+      const isBridge = minGroundY < WATER_LEVEL + 0.35;
 
-      const roadGeo = new THREE.BoxGeometry(s.width, 0.22, segLen);
+      const roadGeo = new THREE.BoxGeometry(s.width, 0.28, segLen);
       const uv = roadGeo.attributes.uv as THREE.BufferAttribute;
       const repeatZ = Math.max(1, segLen / 18);
       for (let u = 0; u < uv.count; u++) {
@@ -1222,6 +1303,20 @@ export function buildChunk(
           parapet.rotation.x = pitch;
           parapet.scale.set(0.65, 1.35, segLen);
           group.add(parapet);
+          // Stepped parapet colliders along the rail so diagonal bridges stay solid without blocking lanes
+          const pSteps = Math.max(1, Math.ceil(segLen / 9));
+          for (let ps = 0; ps < pSteps; ps++) {
+            const pt = (ps + 0.5) / pSteps;
+            const bx = x0 + (x1 - x0) * pt + perpX * railOff * side;
+            const bz = z0 + (z1 - z0) * pt + perpZ * railOff * side;
+            colliders.push({
+              minX: bx - 0.55,
+              maxX: bx + 0.55,
+              minZ: bz - 0.55,
+              maxZ: bz + 0.55,
+              maxY: my + 1.6,
+            });
+          }
         }
 
         // Twin cylindrical/box piers descending cleanly down into the waterway bed
@@ -1236,6 +1331,35 @@ export function buildChunk(
           pier.rotation.y = angle;
           pier.scale.set(2.4, Math.max(2, pierH), 3.2);
           group.add(pier);
+        }
+
+        // Illuminated bridge parapet streetlamps on crossings for crisp nighttime readability
+        if (k % 2 === 0) {
+          for (const side of [-1, 1]) {
+            lampTransforms.push({
+              x: mx + perpX * (s.width * 0.5 + 0.72) * side - center.x,
+              y: my + 0.55,
+              z: mz + perpZ * (s.width * 0.5 + 0.72) * side - center.z,
+              rotY: angle + (side > 0 ? Math.PI : 0),
+            });
+          }
+        }
+      }
+
+      // Runway edge beacon lights flanking the twin airport runways
+      if (s.kind === 'runway') {
+        const perpX = Math.cos(angle);
+        const perpZ = -Math.sin(angle);
+        const edgeOff = s.width * 0.5 + 1.1;
+        for (const side of [-1, 1]) {
+          const beacon = new THREE.Mesh(sharedUnitBox, k % 3 === 0 ? mats.neonAmberMat : mats.lampBulbMat);
+          beacon.position.set(
+            mx + perpX * edgeOff * side - center.x,
+            my + 0.14,
+            mz + perpZ * edgeOff * side - center.z
+          );
+          beacon.scale.set(0.6, 0.7, 0.6);
+          group.add(beacon);
         }
       }
 
@@ -1531,6 +1655,20 @@ export function buildChunk(
           rail.rotation.y = angle;
           rail.rotation.x = pitch;
           group.add(rail);
+          // Stepped guardrail colliders along the outer shoulder
+          const rSteps = Math.max(1, Math.ceil(segLen / 10));
+          for (let rs = 0; rs < rSteps; rs++) {
+            const rt = (rs + 0.5) / rSteps;
+            const rx = x0 + (x1 - x0) * rt + perpX * railOff * side;
+            const rz = z0 + (z1 - z0) * rt + perpZ * railOff * side;
+            colliders.push({
+              minX: rx - 0.42,
+              maxX: rx + 0.42,
+              minZ: rz - 0.42,
+              maxZ: rz + 0.42,
+              maxY: my + 1.4,
+            });
+          }
         }
         // Central concrete highway median barrier divider
         if (s.width >= 20) {
@@ -1686,6 +1824,14 @@ export function buildChunk(
       isPine: wy > 18 || district.zoneType === 'mountain' || district.zoneType === 'forest',
       tint: rng(),
     });
+    // Solid tree trunk collider
+    colliders.push({
+      minX: wx - 0.42,
+      maxX: wx + 0.42,
+      minZ: wz - 0.42,
+      maxZ: wz + 0.42,
+      maxY: wy + 7.5,
+    });
   }
 
   // 5b. Colorful Stacked Shipping Containers in Industrial / Logistics / Marina yards
@@ -1725,6 +1871,17 @@ export function buildChunk(
           color: cPalette[Math.floor(rng() * cPalette.length)],
         });
       }
+      // Solid shipping container collider (matches 2.5 x 11.8m rotated footprint)
+      const cRot90 = Math.abs(Math.sin(rotY)) > 0.7;
+      const cHw = cRot90 ? 5.9 : 1.25;
+      const cHd = cRot90 ? 1.25 : 5.9;
+      colliders.push({
+        minX: wx - cHw,
+        maxX: wx + cHw,
+        minZ: wz - cHd,
+        maxZ: wz + cHd,
+        maxY: wy + stacks * 2.62 + 0.2,
+      });
     }
   }
 
@@ -1762,6 +1919,13 @@ export function buildChunk(
           rotY: rng() * Math.PI * 2,
           tilt: (rng() - 0.5) * 0.22,
         });
+        colliders.push({
+          minX: wx - 0.38,
+          maxX: wx + 0.38,
+          minZ: wz - 0.38,
+          maxZ: wz + 0.38,
+          maxY: wy + 8.5,
+        });
       }
     }
   }
@@ -1783,6 +1947,16 @@ export function buildChunk(
       arms.setMatrixAt(i, _mat4);
       bulbs.setMatrixAt(i, _mat4);
       pools.setMatrixAt(i, _mat4);
+      // Solid streetlight pole base collider
+      const lwx = center.x + t.x;
+      const lwz = center.z + t.z;
+      colliders.push({
+        minX: lwx - 0.22,
+        maxX: lwx + 0.22,
+        minZ: lwz - 0.22,
+        maxZ: lwz + 0.22,
+        maxY: t.y + 6.5,
+      });
     }
     poles.instanceMatrix.needsUpdate = true;
     arms.instanceMatrix.needsUpdate = true;
@@ -1867,6 +2041,20 @@ export function buildChunk(
       cabins.setMatrixAt(i, _mat4);
       _color.setHex(t.color);
       bodies.setColorAt(i, _color);
+      // Solid parked car collider (matches 1.9 x 4.2m rotated footprint)
+      const pwx = center.x + t.x;
+      const pwz = center.z + t.z;
+      const cCos = Math.abs(Math.cos(t.rotY));
+      const cSin = Math.abs(Math.sin(t.rotY));
+      const pHw = cCos * 0.95 + cSin * 2.1;
+      const pHd = cSin * 0.95 + cCos * 2.1;
+      colliders.push({
+        minX: pwx - pHw,
+        maxX: pwx + pHw,
+        minZ: pwz - pHd,
+        maxZ: pwz + pHd,
+        maxY: t.y + 1.5,
+      });
     }
     bodies.instanceMatrix.needsUpdate = true;
     cabins.instanceMatrix.needsUpdate = true;

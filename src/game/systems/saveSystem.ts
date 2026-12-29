@@ -1,6 +1,16 @@
-import { DistrictId, GraphicsQuality } from '../types';
+import {
+  ACCENT_SWATCHES,
+  AccentColorId,
+  CharacterAppearance,
+  DEFAULT_APPEARANCE,
+  DistrictId,
+  GraphicsQuality,
+  OUTFIT_PRESETS,
+  OutfitPresetId,
+} from '../types';
 
 export const SAVE_STORAGE_KEY = 'undercity_save_v2';
+export const SAVE_BACKUP_KEY = 'undercity_save_v2_backup';
 export const SAVE_VERSION = 2;
 
 export interface SaveDataV2 {
@@ -17,6 +27,7 @@ export interface SaveDataV2 {
   completedEventCount: number;
   crimeCount: number;
   bestRaceLap: number | null;
+  appearance: CharacterAppearance;
   settings: {
     quality: GraphicsQuality | null;
     muted: boolean;
@@ -26,6 +37,23 @@ export interface SaveDataV2 {
     autoTime: boolean;
     skipIntroAuto: boolean;
   };
+}
+
+export function sanitizeAppearance(raw: unknown): CharacterAppearance {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_APPEARANCE };
+  }
+  const obj = raw as Partial<CharacterAppearance>;
+  const nameRaw = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
+  const displayName = nameRaw.length > 0 ? nameRaw.slice(0, 24) : DEFAULT_APPEARANCE.displayName;
+  const outfitId: OutfitPresetId = OUTFIT_PRESETS.some((p) => p.id === obj.outfitId)
+    ? (obj.outfitId as OutfitPresetId)
+    : DEFAULT_APPEARANCE.outfitId;
+  const accentId: AccentColorId = ACCENT_SWATCHES.some((a) => a.id === obj.accentId)
+    ? (obj.accentId as AccentColorId)
+    : DEFAULT_APPEARANCE.accentId;
+  const sunglasses = typeof obj.sunglasses === 'boolean' ? obj.sunglasses : DEFAULT_APPEARANCE.sunglasses;
+  return { displayName, outfitId, accentId, sunglasses };
 }
 
 export function createDefaultSave(): SaveDataV2 {
@@ -43,6 +71,7 @@ export function createDefaultSave(): SaveDataV2 {
     completedEventCount: 0,
     crimeCount: 0,
     bestRaceLap: null,
+    appearance: { ...DEFAULT_APPEARANCE },
     settings: {
       quality: null,
       muted: false,
@@ -74,52 +103,14 @@ function clampFinite(val: unknown, min: number, max: number, fallback: number): 
   return Math.max(min, Math.min(max, val));
 }
 
-/**
- * Loads and validates save data from localStorage.
- * Migrates legacy v1 keys without deleting existing progress.
- * Returns both sanitized data and whether recovery was needed.
- */
-export function loadSaveData(): { data: SaveDataV2; recovered: boolean; migrated: boolean } {
-  const defaults = createDefaultSave();
+function parseAndValidateSave(
+  raw: string,
+  defaults: SaveDataV2
+): { data: SaveDataV2; migrated: boolean } | null {
   try {
-    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) {
-      // Non-destructive migration from legacy v1 keys
-      let migrated = false;
-      const legacyDiscovered = localStorage.getItem('undercity_discovered_v1');
-      if (legacyDiscovered) {
-        try {
-          const arr = JSON.parse(legacyDiscovered);
-          const list = sanitizeStringArray(arr) as DistrictId[];
-          if (list.length > 0) {
-            defaults.discoveredDistricts = Array.from(new Set(['downtown', ...list]));
-            migrated = true;
-          }
-        } catch {
-          // ignore corrupt legacy entry
-        }
-      }
-      const legacyLap = parseFloat(localStorage.getItem('undercity_best_lap_v1') ?? '');
-      if (Number.isFinite(legacyLap) && legacyLap > 1) {
-        defaults.bestRaceLap = Number(legacyLap.toFixed(2));
-        migrated = true;
-      }
-      const legacyQuality = localStorage.getItem('undercity_quality_v1');
-      if (legacyQuality === 'low' || legacyQuality === 'medium' || legacyQuality === 'high') {
-        defaults.settings.quality = legacyQuality;
-        migrated = true;
-      }
-      const legacySkip = localStorage.getItem('undercity_skip_intro_v1');
-      if (legacySkip === '1') {
-        defaults.settings.skipIntroAuto = true;
-        migrated = true;
-      }
-      return { data: defaults, recovered: false, migrated };
-    }
-
     const parsed = JSON.parse(raw) as Partial<SaveDataV2> & { settings?: Partial<SaveDataV2['settings']> };
-    if (!parsed || typeof parsed !== 'object') {
-      return { data: defaults, recovered: true, migrated: false };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
     }
 
     const q = parsed.settings?.quality;
@@ -145,6 +136,7 @@ export function loadSaveData(): { data: SaveDataV2; recovered: boolean; migrated
         typeof parsed.bestRaceLap === 'number' && Number.isFinite(parsed.bestRaceLap) && parsed.bestRaceLap > 1
           ? Number(parsed.bestRaceLap.toFixed(2))
           : null,
+      appearance: sanitizeAppearance(parsed.appearance),
       settings: {
         quality: validQuality,
         muted: Boolean(parsed.settings?.muted),
@@ -157,7 +149,77 @@ export function loadSaveData(): { data: SaveDataV2; recovered: boolean; migrated
     };
 
     const migrated = (parsed.version ?? 1) < SAVE_VERSION;
-    return { data: merged, recovered: false, migrated };
+    return { data: merged, migrated };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads and validates save data from localStorage.
+ * Recovers from SAVE_BACKUP_KEY if the primary entry is corrupted.
+ * Migrates legacy v1 keys without deleting existing progress.
+ */
+export function loadSaveData(): { data: SaveDataV2; recovered: boolean; migrated: boolean } {
+  const defaults = createDefaultSave();
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (raw) {
+      const primary = parseAndValidateSave(raw, defaults);
+      if (primary) {
+        return { data: primary.data, recovered: false, migrated: primary.migrated };
+      }
+      // Primary entry corrupted — attempt automatic recovery from backup snapshot
+      const backupRaw = localStorage.getItem(SAVE_BACKUP_KEY);
+      if (backupRaw) {
+        const backup = parseAndValidateSave(backupRaw, defaults);
+        if (backup) {
+          return { data: backup.data, recovered: true, migrated: backup.migrated };
+        }
+      }
+      return { data: defaults, recovered: true, migrated: false };
+    }
+
+    // Check backup before falling back to legacy v1 or defaults
+    const backupRaw = localStorage.getItem(SAVE_BACKUP_KEY);
+    if (backupRaw) {
+      const backup = parseAndValidateSave(backupRaw, defaults);
+      if (backup) {
+        return { data: backup.data, recovered: true, migrated: backup.migrated };
+      }
+    }
+
+    // Non-destructive migration from legacy v1 keys
+    let migrated = false;
+    const legacyDiscovered = localStorage.getItem('undercity_discovered_v1');
+    if (legacyDiscovered) {
+      try {
+        const arr = JSON.parse(legacyDiscovered);
+        const list = sanitizeStringArray(arr) as DistrictId[];
+        if (list.length > 0) {
+          defaults.discoveredDistricts = Array.from(new Set(['downtown', ...list]));
+          migrated = true;
+        }
+      } catch {
+        // ignore corrupt legacy entry
+      }
+    }
+    const legacyLap = parseFloat(localStorage.getItem('undercity_best_lap_v1') ?? '');
+    if (Number.isFinite(legacyLap) && legacyLap > 1) {
+      defaults.bestRaceLap = Number(legacyLap.toFixed(2));
+      migrated = true;
+    }
+    const legacyQuality = localStorage.getItem('undercity_quality_v1');
+    if (legacyQuality === 'low' || legacyQuality === 'medium' || legacyQuality === 'high') {
+      defaults.settings.quality = legacyQuality;
+      migrated = true;
+    }
+    const legacySkip = localStorage.getItem('undercity_skip_intro_v1');
+    if (legacySkip === '1') {
+      defaults.settings.skipIntroAuto = true;
+      migrated = true;
+    }
+    return { data: defaults, recovered: false, migrated };
   } catch {
     return { data: defaults, recovered: true, migrated: false };
   }
@@ -166,7 +228,8 @@ export function loadSaveData(): { data: SaveDataV2; recovered: boolean; migrated
 let writeInFlight = false;
 
 /**
- * Safely persists save data and verifies readback so UI only reports saved when confirmed.
+ * Safely persists save data, preserves the previous valid snapshot as a backup,
+ * and verifies readback so UI only reports saved when confirmed.
  */
 export function persistSaveData(data: SaveDataV2): { ok: boolean; savedAt: number } {
   if (writeInFlight) {
@@ -175,6 +238,12 @@ export function persistSaveData(data: SaveDataV2): { ok: boolean; savedAt: numbe
   writeInFlight = true;
   const savedAt = Date.now();
   try {
+    // Rotate last known good save into backup before overwriting primary key
+    const existingRaw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (existingRaw && parseAndValidateSave(existingRaw, createDefaultSave()) !== null) {
+      localStorage.setItem(SAVE_BACKUP_KEY, existingRaw);
+    }
+
     const payload: SaveDataV2 = {
       ...data,
       version: SAVE_VERSION,
@@ -182,7 +251,7 @@ export function persistSaveData(data: SaveDataV2): { ok: boolean; savedAt: numbe
     };
     const serialized = JSON.stringify(payload);
     localStorage.setItem(SAVE_STORAGE_KEY, serialized);
-    // Keep legacy key in sync gently for backwards safety
+    // Keep legacy keys in sync gently for backwards safety
     localStorage.setItem('undercity_discovered_v1', JSON.stringify(payload.discoveredDistricts));
     if (payload.bestRaceLap !== null) {
       localStorage.setItem('undercity_best_lap_v1', String(payload.bestRaceLap));

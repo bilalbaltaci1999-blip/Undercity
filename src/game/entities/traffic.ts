@@ -95,12 +95,16 @@ export class LivingCitySystem {
   private readonly busWindowBandGeo = new THREE.BoxGeometry(2.49, 0.92, 8.7);
   private readonly busStripeGeo = new THREE.BoxGeometry(2.48, 0.24, 9.62);
 
-  private readonly npcTorsoGeo = new THREE.BoxGeometry(0.38, 0.54, 0.22);
-  private readonly npcHeadGeo = new THREE.SphereGeometry(0.13, 10, 8);
-  private readonly npcHairGeo = new THREE.SphereGeometry(0.138, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
-  private readonly npcLegGeo = new THREE.CylinderGeometry(0.068, 0.056, 0.68, 8);
-  private readonly npcArmGeo = new THREE.CylinderGeometry(0.05, 0.042, 0.52, 7);
-  private readonly npcPackGeo = new THREE.BoxGeometry(0.26, 0.34, 0.14);
+  private readonly npcTorsoGeo = new THREE.CylinderGeometry(0.185, 0.155, 0.54, 10);
+  private readonly npcShoulderGeo = new THREE.CapsuleGeometry(0.105, 0.22, 4, 8);
+  private readonly npcNeckGeo = new THREE.CylinderGeometry(0.052, 0.06, 0.1, 7);
+  private readonly npcHeadGeo = new THREE.SphereGeometry(0.125, 12, 10);
+  private readonly npcHairGeo = new THREE.SphereGeometry(0.132, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.6);
+  private readonly npcLegGeo = new THREE.CylinderGeometry(0.072, 0.056, 0.74, 8);
+  private readonly npcShoeGeo = new THREE.BoxGeometry(0.1, 0.07, 0.2);
+  private readonly npcArmGeo = new THREE.CylinderGeometry(0.05, 0.04, 0.52, 8);
+  private readonly npcHandGeo = new THREE.SphereGeometry(0.042, 6, 6);
+  private readonly npcPackGeo = new THREE.BoxGeometry(0.24, 0.32, 0.12);
 
   // Shared small geometries (avoids allocating dozens of BoxGeometries per spawned car)
   private readonly busDestGeo = new THREE.BoxGeometry(1.7, 0.34, 0.08);
@@ -149,7 +153,8 @@ export class LivingCitySystem {
     this.wheelGeo.rotateZ(Math.PI * 0.5);
     this.wheelRimGeo.rotateZ(Math.PI * 0.5);
     this.busWheelGeo.rotateZ(Math.PI * 0.5);
-    this.npcLegGeo.translate(0, -0.34, 0);
+    this.npcShoulderGeo.rotateZ(Math.PI * 0.5);
+    this.npcLegGeo.translate(0, -0.37, 0);
     this.npcArmGeo.translate(0, -0.24, 0);
 
     this.taxiSignTex = makeSignTex('#fbbf24', '#171a20', 'TAKSİ');
@@ -387,25 +392,50 @@ export class LivingCitySystem {
     const hairMat = this.getCachedMat(hairHex, 0.82, 0);
 
     const torso = new THREE.Mesh(this.npcTorsoGeo, shirtMat);
-    torso.position.y = 0.96;
+    torso.scale.set(1.06, 1, 0.72);
+    torso.position.y = 1.04;
     torso.castShadow = true;
 
-    const head = new THREE.Mesh(this.npcHeadGeo, skinMat);
-    head.position.y = 1.42;
-    const hair = new THREE.Mesh(this.npcHairGeo, hairMat);
-    hair.position.set(0, 1.44, -0.01);
+    const shoulders = new THREE.Mesh(this.npcShoulderGeo, shirtMat);
+    shoulders.position.set(0, 1.26, 0);
+    shoulders.scale.set(1, 0.72, 0.78);
+    shoulders.castShadow = true;
 
+    const neck = new THREE.Mesh(this.npcNeckGeo, skinMat);
+    neck.position.y = 1.35;
+
+    const head = new THREE.Mesh(this.npcHeadGeo, skinMat);
+    head.position.y = 1.49;
+    head.castShadow = true;
+    const hair = new THREE.Mesh(this.npcHairGeo, hairMat);
+    hair.position.set(0, 1.51, -0.01);
+
+    const shoeMat = this.getCachedMat(0x1b1f26, 0.78, 0);
     const legL = new THREE.Mesh(this.npcLegGeo, legMat);
-    legL.position.set(-0.095, 0.68, 0);
+    legL.position.set(-0.095, 0.78, 0);
+    const shoeL = new THREE.Mesh(this.npcShoeGeo, shoeMat);
+    shoeL.position.set(0, -0.74, 0.04);
+    legL.add(shoeL);
+
     const legR = new THREE.Mesh(this.npcLegGeo, legMat);
-    legR.position.set(0.095, 0.68, 0);
+    legR.position.set(0.095, 0.78, 0);
+    const shoeR = new THREE.Mesh(this.npcShoeGeo, shoeMat);
+    shoeR.position.set(0, -0.74, 0.04);
+    legR.add(shoeR);
 
     const armL = new THREE.Mesh(this.npcArmGeo, shirtMat);
-    armL.position.set(-0.24, 1.2, 0);
-    const armR = new THREE.Mesh(this.npcArmGeo, shirtMat);
-    armR.position.set(0.24, 1.2, 0);
+    armL.position.set(-0.23, 1.27, 0);
+    const handL = new THREE.Mesh(this.npcHandGeo, skinMat);
+    handL.position.set(0, -0.51, 0);
+    armL.add(handL);
 
-    g.add(torso, head, hair, legL, legR, armL, armR);
+    const armR = new THREE.Mesh(this.npcArmGeo, shirtMat);
+    armR.position.set(0.23, 1.27, 0);
+    const handR = new THREE.Mesh(this.npcHandGeo, skinMat);
+    handR.position.set(0, -0.51, 0);
+    armR.add(handR);
+
+    g.add(torso, shoulders, neck, head, hair, legL, legR, armL, armR);
 
     // Optional casual backpack for ~35% of pedestrians
     if (Math.random() < 0.35) {
@@ -413,12 +443,12 @@ export class LivingCitySystem {
         this.npcPackGeo,
         this.getCachedMat(Math.random() > 0.5 ? 0x1e232a : 0x5d4a3a, 0.86, 0)
       );
-      pack.position.set(0, 1.0, -0.17);
+      pack.position.set(0, 1.08, -0.16);
       g.add(pack);
     }
 
-    // Natural height variation (±9%)
-    const scale = 0.92 + Math.random() * 0.16;
+    // Natural adult height matching the Meshy player character (~1.75–1.90m)
+    const scale = 1.06 + Math.random() * 0.12;
     g.scale.setScalar(scale);
 
     this.group.add(g);
@@ -656,6 +686,9 @@ export class LivingCitySystem {
   }
 
   public checkVehicleCollision(vx: number, vz: number, radius: number): { hit: boolean; pushX: number; pushZ: number } {
+    let hit = false;
+    let pushX = 0;
+    let pushZ = 0;
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
       const dx = vx - c.x;
@@ -665,15 +698,49 @@ export class LivingCitySystem {
       if (distSq < minDist * minDist && distSq > 0.0001) {
         const dist = Math.sqrt(distSq);
         const push = minDist - dist;
-        c.speed = 0;
-        return {
-          hit: true,
-          pushX: (dx / dist) * push,
-          pushZ: (dz / dist) * push,
-        };
+        c.speed *= 0.2;
+        hit = true;
+        pushX += (dx / dist) * push;
+        pushZ += (dz / dist) * push;
       }
     }
-    return { hit: false, pushX: 0, pushZ: 0 };
+    return { hit, pushX, pushZ };
+  }
+
+  public checkPlayerCollision(px: number, pz: number, radius: number): { hit: boolean; pushX: number; pushZ: number } {
+    let hit = false;
+    let pushX = 0;
+    let pushZ = 0;
+    for (let i = 0; i < this.cars.length; i++) {
+      const c = this.cars[i];
+      const dx = px - c.x;
+      const dz = pz - c.z;
+      const minDist = radius + c.colRadius * 0.92;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = minDist - dist;
+        hit = true;
+        pushX += (dx / dist) * push;
+        pushZ += (dz / dist) * push;
+        c.speed *= 0.85;
+      }
+    }
+    for (let i = 0; i < this.npcs.length; i++) {
+      const p = this.npcs[i];
+      const dx = px - p.x;
+      const dz = pz - p.z;
+      const minDist = radius + 0.48;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = (minDist - dist) * 0.65;
+        hit = true;
+        pushX += (dx / dist) * push;
+        pushZ += (dz / dist) * push;
+      }
+    }
+    return { hit, pushX, pushZ };
   }
 
   public getCounts(): { traffic: number; npcs: number } {
@@ -697,10 +764,14 @@ export class LivingCitySystem {
     this.busWindowBandGeo.dispose();
     this.busStripeGeo.dispose();
     this.npcTorsoGeo.dispose();
+    this.npcShoulderGeo.dispose();
+    this.npcNeckGeo.dispose();
     this.npcHeadGeo.dispose();
     this.npcHairGeo.dispose();
     this.npcLegGeo.dispose();
+    this.npcShoeGeo.dispose();
     this.npcArmGeo.dispose();
+    this.npcHandGeo.dispose();
     this.npcPackGeo.dispose();
     this.busDestGeo.dispose();
     this.busHlGeo.dispose();

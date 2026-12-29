@@ -39,6 +39,7 @@ export class WorldManager {
   private gpsMesh: THREE.Mesh | null = null;
   private skylineMesh: THREE.InstancedMesh | null = null;
   private skylineCrownMesh: THREE.InstancedMesh | null = null;
+  private readonly staticGeometries: THREE.BufferGeometry[] = [];
   private mapAtlas: CityMapAtlas | null = null;
   private lastCenterKey = '';
 
@@ -63,9 +64,9 @@ export class WorldManager {
   }
 
   private buildMacroHorizon(): void {
-    // Low-poly 16 km × 16 km macro terrain strictly below detailed chunk patches (-0.6 m offset)
+    // Smooth 16 km × 16 km macro terrain strictly below detailed chunk patches (-0.95 m offset)
     const size = WORLD_SIZE + 4000;
-    const segs = 68;
+    const segs = 96;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -73,15 +74,18 @@ export class WorldManager {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
-      const y = groundHeightAt(x, z) - 0.55;
+      const y = groundHeightAt(x, z) - 0.95;
       pos.setY(i, y);
-      const rgb = terrainColorAt(x, z, y + 0.55);
-      colors[i * 3] = rgb[0] * 0.92;
-      colors[i * 3 + 1] = rgb[1] * 0.92;
-      colors[i * 3 + 2] = rgb[2] * 0.92;
+      const rgb = terrainColorAt(x, z, y + 0.95);
+      // Slight atmospheric darkening on distant peaks for depth separation
+      const ridgeTint = y > 28 ? 0.82 : 0.93;
+      colors[i * 3] = rgb[0] * ridgeTint;
+      colors[i * 3 + 1] = rgb[1] * ridgeTint;
+      colors[i * 3 + 2] = rgb[2] * (ridgeTint + 0.04);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
+    this.staticGeometries.push(geo);
     const mesh = new THREE.Mesh(geo, this.mats.terrainMat);
     mesh.receiveShadow = false;
     this.root.add(mesh);
@@ -90,6 +94,7 @@ export class WorldManager {
   private buildOcean(): void {
     const seaGeo = new THREE.PlaneGeometry(WORLD_SIZE + 12000, WORLD_SIZE + 12000);
     seaGeo.rotateX(-Math.PI / 2);
+    this.staticGeometries.push(seaGeo);
     const sea = new THREE.Mesh(seaGeo, this.mats.waterMat);
     sea.position.set(0, WATER_LEVEL, 0);
     this.root.add(sea);
@@ -144,6 +149,7 @@ export class WorldManager {
     const euler = new THREE.Euler();
     const scl = new THREE.Vector3();
     const col = new THREE.Color();
+    const crownCol = new THREE.Color();
 
     for (let i = 0; i < towers.length; i++) {
       const t = towers[i];
@@ -161,7 +167,8 @@ export class WorldManager {
       scl.set(t.w * 0.68, Math.max(4, t.h * 0.2), t.d * 0.68);
       m4.compose(pos, quat, scl);
       crownIm.setMatrixAt(i, m4);
-      crownIm.setColorAt(i, col.clone().multiplyScalar(1.06));
+      crownCol.copy(col).multiplyScalar(1.06);
+      crownIm.setColorAt(i, crownCol);
     }
     im.instanceMatrix.needsUpdate = true;
     crownIm.instanceMatrix.needsUpdate = true;
@@ -177,15 +184,19 @@ export class WorldManager {
   private buildPoiMarkers(): void {
     const ringGeo = new THREE.RingGeometry(4.2, 5.1, 32);
     ringGeo.rotateX(-Math.PI / 2);
+    this.staticGeometries.push(ringGeo);
+    const markerY = (x: number, z: number, offset: number) =>
+      Math.max(groundHeightAt(x, z), this.roads.isPointOnRoad(x, z, 2) ? roadDeckYAt(x, z) : -999) + offset;
+
     for (const poi of INTERACTABLE_POIS) {
-      const y = groundHeightAt(poi.x, poi.z) + 0.35;
+      const y = markerY(poi.x, poi.z, 0.35);
       const ring = new THREE.Mesh(ringGeo, this.mats.poiRingMat);
       ring.position.set(poi.x, y, poi.z);
       this.poiMarkers.add(ring);
     }
     // Shop entrance rings (emerald)
     for (const shop of SHOPS) {
-      const y = groundHeightAt(shop.x, shop.z) + 0.32;
+      const y = markerY(shop.x, shop.z, 0.32);
       const ring = new THREE.Mesh(ringGeo, this.shopRingMat);
       ring.position.set(shop.x, y, shop.z);
       ring.scale.setScalar(0.85);
@@ -193,7 +204,7 @@ export class WorldManager {
     }
     // Ownable safe-zone property entrance rings (sky blue)
     for (const prop of PROPERTIES) {
-      const y = groundHeightAt(prop.x, prop.z) + 0.32;
+      const y = markerY(prop.x, prop.z, 0.32);
       const ring = new THREE.Mesh(ringGeo, this.propRingMat);
       ring.position.set(prop.x, y, prop.z);
       ring.scale.setScalar(0.95);
@@ -207,6 +218,7 @@ export class WorldManager {
     const mRing = new THREE.Mesh(mRingGeo, this.missionRingMat);
     mRing.position.y = 0.42;
     const mBeamGeo = new THREE.CylinderGeometry(0.65, 0.65, 52, 10, 1, true);
+    this.staticGeometries.push(mRingGeo, mBeamGeo);
     const mBeam = new THREE.Mesh(mBeamGeo, this.missionBeamMat);
     mBeam.position.y = 26;
     this.missionMarkerGroup.add(mRing, mBeam);
@@ -219,7 +231,10 @@ export class WorldManager {
       this.missionMarkerGroup.visible = false;
       return;
     }
-    const y = groundHeightAt(x, z);
+    const y = Math.max(
+      groundHeightAt(x, z),
+      this.roads.isPointOnRoad(x, z, 2) ? roadDeckYAt(x, z) : -999
+    );
     this.missionMarkerGroup.position.set(x, y, z);
     this.missionMarkerGroup.visible = true;
   }
@@ -373,20 +388,32 @@ export class WorldManager {
     }
     if (points.length < 2) return;
 
-    // Build flat ribbon along the road graph elevated slightly above asphalt
-    const verts: number[] = [];
-    const halfW = 1.6;
+    // Subdivide long segments so GPS ribbon smoothly hugs hills, valleys, and bridges without clipping
+    const dense: WorldPoint[] = [points[0]];
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i];
       const b = points[i + 1];
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(1, Math.min(18, Math.ceil(dist / 36)));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        dense.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+    }
+
+    const verts: number[] = [];
+    const halfW = 1.75;
+    for (let i = 0; i < dense.length - 1; i++) {
+      const a = dense[i];
+      const b = dense[i + 1];
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const len = Math.hypot(dx, dz);
       if (len < 0.5) continue;
       const px = (-dz / len) * halfW;
       const pz = (dx / len) * halfW;
-      const ya = roadDeckYAt(a.x, a.z) + 0.42;
-      const yb = roadDeckYAt(b.x, b.z) + 0.42;
+      const ya = Math.max(groundHeightAt(a.x, a.z), roadDeckYAt(a.x, a.z)) + 0.44;
+      const yb = Math.max(groundHeightAt(b.x, b.z), roadDeckYAt(b.x, b.z)) + 0.44;
 
       verts.push(
         a.x + px, ya, a.z + pz,
@@ -403,6 +430,7 @@ export class WorldManager {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     this.gpsMesh = new THREE.Mesh(geo, this.mats.gpsLineMat);
     this.gpsMesh.frustumCulled = false;
+    this.gpsMesh.renderOrder = 2;
     this.root.add(this.gpsMesh);
   }
 
@@ -421,6 +449,8 @@ export class WorldManager {
       chunk.dispose();
     }
     this.loaded.clear();
+    for (const g of this.staticGeometries) g.dispose();
+    this.staticGeometries.length = 0;
     if (this.gpsMesh) this.gpsMesh.geometry.dispose();
     if (this.skylineMesh) {
       this.skylineMesh.geometry.dispose();

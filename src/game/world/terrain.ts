@@ -114,29 +114,51 @@ export function coastZAt(x: number): number {
  * - East Motorsport Raceway & SE Logistics Yard
  * - NW rugged dark alpine mountains + central turquoise Crater Lake + NE golden desert canyon
  */
+/** Shared world-zone predicates keeping terrain heightfield, satellite atlas, and minimap 1-to-1 aligned */
+export function isInPortDeck(x: number, z: number): boolean {
+  return x > -3280 && x < -2020 && z > 1880 && z < 2680;
+}
+
+export function isInAirportPlateau(x: number, z: number): boolean {
+  return x > -4680 && x < -2500 && z > -1150 && z < 190;
+}
+
+export function isInRacewayPad(x: number, z: number): boolean {
+  return Math.hypot((x - 3750) * 0.92, z + 380) < 880;
+}
+
+export function isInLogisticsPad(x: number, z: number): boolean {
+  return Math.hypot(x - 3250, z - 1380) < 880;
+}
+
+export function isInMetroBasin(x: number, z: number): boolean {
+  return Math.hypot(x, z + 40) < 1680;
+}
+
+export function isInWestTownPad(x: number, z: number): boolean {
+  return Math.hypot(x + 3650, z - 980) < 560;
+}
+
 export function groundHeightAt(x: number, z: number): number {
   const mainIsland = islandMaskAt(x, z);
   const islet = isletsMaskAt(x, z);
   const landMask = Math.max(mainIsland, islet);
 
   // Port concrete pier peninsula extending safely into SW Harbor Bay (dry!)
-  const inPortDeck =
-    x > -3280 && x < -2020 && z > 1880 && z < 2680;
-  if (inPortDeck) {
+  if (isInPortDeck(x, z)) {
     return 0.48;
   }
 
   // Southern sandy beach piers / headland around GÜNEY PLAJI
   const isSouthBeachBand = x > -1450 && x < 1850 && z > 2450 && z < 3280;
 
-  // Airport plateau stays perfectly flat for twin runways
-  const inAirport = x > -4650 && x < -2520 && z > -1150 && z < 150;
-  if (inAirport) {
+  // Airport plateau stays perfectly flat for twin runways & full perimeter loop road
+  if (isInAirportPlateau(x, z)) {
     return 0.22;
   }
 
   // Raceway complex flat pad
-  if (Math.hypot((x - 3750) * 0.92, z + 380) < 880 && landMask > 0.35) {
+  if (isInRacewayPad(x, z) && landMask > 0.35) {
     return 0.26;
   }
 
@@ -198,11 +220,12 @@ export function groundHeightAt(x: number, z: number): number {
   const roadX = Math.sin(z * 0.0018) * 140;
   mountains *= 0.34 + 0.66 * smoothstep(65, 290, Math.abs(x - roadX));
 
-  // Northeast golden sandstone canyon / terraced desert mesa peaks!
+  // Northeast golden sandstone canyon / terraced desert mesa peaks with sharper ridge erosion
   const desert = desertFactorAt(x, z);
   const rawMesa = fbm2D(x, z, 680, 4, 173);
-  const mesaSteps = Math.floor(rawMesa * 5) / 5 * 0.58 + rawMesa * 0.42;
-  const mesaElev = desert * (16 + mesaSteps * 88);
+  const mesaRidge = 1 - Math.abs(fbm2D(x - 240, z + 310, 520, 3, 97) * 2 - 1);
+  const mesaSteps = Math.floor(rawMesa * 5) / 5 * 0.5 + rawMesa * 0.34 + mesaRidge * 0.16;
+  const mesaElev = desert * (14 + mesaSteps * 84);
 
   // Outer coastal foothills wrapping gently around island edge
   const hillNoise = fbm2D(x, z, 960, 3, 89);
@@ -260,14 +283,18 @@ export function terrainColorAt(x: number, z: number, y: number): [number, number
   const inAirport = x > -4650 && x < -2520 && z > -1150 && z < 150;
   const inPort = x > -3280 && x < -2020 && z > 1880 && z < 2680;
   const inLogistics = Math.hypot(x - 3250, z - 1380) < 880;
-  const inRace = Math.hypot((x - 3750) * 0.9, z + 380) < 820;
+  const inRace = Math.hypot((x - 3750) * 0.9, z + 380) < 880;
   const inMetro = Math.hypot(x, z + 40) < 1680;
   const inWestTown = Math.hypot(x + 3650, z - 980) < 560;
 
   // Airport & Port concrete aprons
   if (inAirport || inPort) return [0.33, 0.35, 0.38];
-  // Raceway manicured infield grass
-  if (inRace) return [0.24, 0.36, 0.2];
+  // Raceway manicured infield turf with natural mowed-band variation
+  if (inRace) {
+    const turf = fbm2D(x, z, 260, 2, 137);
+    const stripe = (Math.sin(x * 0.04) * 0.5 + 0.5) * 0.03;
+    return [0.17 + turf * 0.05 + stripe, 0.31 + turf * 0.07 + stripe, 0.14 + turf * 0.03];
+  }
   // Industrial / Logistics concrete pad
   if (inLogistics) return [0.31, 0.32, 0.34];
   // Central urban & West Town granite/concrete pad (prevents downtown turning into beach sand!)
@@ -276,17 +303,19 @@ export function terrainColorAt(x: number, z: number, y: number): [number, number
     const v = 0.25 + urbanTex * 0.06;
     return [v, v + 0.015, v + 0.035];
   }
-  // Warm golden beach sand strictly on natural coastal shorelines
-  if (y < 2.2) return [0.76, 0.69, 0.5];
+  // Warm golden beach sand strictly on actual coastal shorelines (never flat inland zones)
+  const nearCoast = islandMaskAt(x, z) < 0.68 || (x > -1450 && x < 1850 && z > 2450);
+  if (y < 1.8 && nearCoast) return [0.7, 0.62, 0.45];
   // High rocky alpine slate peaks
-  if (y > 88 && desert < 0.3) return [0.44, 0.45, 0.46];
-  if (y > 52 && desert < 0.3) return [0.34, 0.37, 0.32];
-  // Golden-terracotta NE canyon & mesa rock
+  if (y > 88 && desert < 0.3) return [0.39, 0.41, 0.44];
+  if (y > 52 && desert < 0.3) return [0.28, 0.32, 0.28];
+  // Golden-terracotta NE canyon & mesa rock with stratified rock shading
   if (desert > 0.2) {
-    const strata = (Math.sin(y * 0.38) * 0.5 + 0.5) * 0.1;
-    return [0.74 + strata * 0.6, 0.56 + strata * 0.5, 0.34];
+    const strata = (Math.sin(y * 0.42) * 0.5 + 0.5) * 0.12;
+    const grit = fbm2D(x, z, 340, 2, 71) * 0.09;
+    return [0.58 + strata * 0.7 + grit, 0.42 + strata * 0.45 + grit * 0.7, 0.28 + grit * 0.4];
   }
   // Rich deep pine forest & olive coastal meadows
   const lush = fbm2D(x, z, 520, 2, 137);
-  return [0.21 + lush * 0.08, 0.34 + lush * 0.11, 0.17 + lush * 0.05];
+  return [0.16 + lush * 0.08, 0.29 + lush * 0.11, 0.13 + lush * 0.05];
 }

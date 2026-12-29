@@ -2,10 +2,20 @@ import { useEffect, useRef } from 'react';
 import { HudSnapshot } from '../game/types';
 import { INTERACTABLE_POIS } from '../game/world/districts';
 import { PROPERTIES, SHOPS } from '../game/systems/economy';
-import { CityMapAtlas, drawRoadSegmentCased } from '../game/world/mapRenderer';
+import { CityMapAtlas, drawCivicLandmarkFootprint, drawRoadSegmentCased } from '../game/world/mapRenderer';
 import { RoadNetwork } from '../game/world/roadNetwork';
 import { BuildingLot, computeChunkBuildingLots } from '../game/world/chunkBuilder';
-import { desertFactorAt, groundHeightAt } from '../game/world/terrain';
+import { CIVIC_LANDMARKS } from '../game/world/civicProps';
+import {
+  desertFactorAt,
+  groundHeightAt,
+  isInAirportPlateau,
+  isInLogisticsPad,
+  isInMetroBasin,
+  isInPortDeck,
+  isInRacewayPad,
+  isInWestTownPad,
+} from '../game/world/terrain';
 import {
   WATER_LEVEL,
   chunkKey,
@@ -36,16 +46,9 @@ function sampleLocalTerrainColor(wx: number, wz: number): [number, number, numbe
   if (h < WATER_LEVEL - 1.2) return [12, 42, 62];
   if (h < WATER_LEVEL + 0.08) return [20, 72, 98];
 
-  const inAirport = wx > -4680 && wx < -2520 && wz > -1120 && wz < 160;
-  const inPort = wx > -3280 && wx < -2020 && wz > 1880 && wz < 2680;
-  const inLogistics = Math.hypot(wx - 3250, wz - 1380) < 880;
-  const inRace = Math.hypot((wx - 3750) * 0.9, wz + 380) < 820;
-  const inMetro = Math.hypot(wx, wz + 40) < 1680;
-  const inWestTown = Math.hypot(wx + 3650, wz - 980) < 560;
-
-  if (inRace) return [36, 56, 38];
-  if (inAirport || inPort || inLogistics) return [38, 43, 52];
-  if (inMetro || inWestTown) return [32, 36, 44];
+  if (isInRacewayPad(wx, wz)) return [36, 56, 38];
+  if (isInAirportPlateau(wx, wz) || isInPortDeck(wx, wz) || isInLogisticsPad(wx, wz)) return [38, 43, 52];
+  if (isInMetroBasin(wx, wz) || isInWestTownPad(wx, wz)) return [32, 36, 44];
   if (h < 1.95) return [84, 76, 54];
   if (desertFactorAt(wx, wz) > 0.16) return [88, 66, 46];
   if (h > 64) return [54, 58, 64];
@@ -173,16 +176,40 @@ export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
       }
     }
 
-    // 2. Real nearby roads (double-pass: dark casing then bright crisp lane fill)
-    const nearbySegs = roads.segments.filter(
-      (s) =>
-        !(
-          s.maxX < hud.x - viewRange ||
-          s.minX > hud.x + viewRange ||
-          s.maxZ < hud.z - viewRange ||
-          s.minZ > hud.z + viewRange
-        )
-    );
+    // 1c. Crisp top-down civic landmark footprints (hospital, police, fire, gas, mall, parking, etc.)
+    for (let i = 0; i < CIVIC_LANDMARKS.length; i++) {
+      const lm = CIVIC_LANDMARKS[i];
+      const sx = half + (lm.x - hud.x) * scale;
+      const sy = half + (lm.z - hud.z) * scale;
+      if (sx < -28 || sx > size + 28 || sy < -28 || sy > size + 28) continue;
+      drawCivicLandmarkFootprint(ctx, lm, sx, sy, scale);
+    }
+
+    // 2. Chunk-indexed nearby roads (eliminates full road-network scan every tick!)
+    const seenSegIds = new Set<number>();
+    const nearbySegs = [];
+    for (let dx = -cRad; dx <= cRad; dx++) {
+      for (let dz = -cRad; dz <= cRad; dz++) {
+        const ncx = pCx + dx;
+        const ncz = pCz + dz;
+        if (!isValidChunk(ncx, ncz)) continue;
+        const list = roads.getSegmentsInChunk(ncx, ncz);
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          if (seenSegIds.has(s.id)) continue;
+          if (
+            s.maxX < hud.x - viewRange ||
+            s.minX > hud.x + viewRange ||
+            s.maxZ < hud.z - viewRange ||
+            s.minZ > hud.z + viewRange
+          ) {
+            continue;
+          }
+          seenSegIds.add(s.id);
+          nearbySegs.push(s);
+        }
+      }
+    }
     for (let i = 0; i < nearbySegs.length; i++) {
       const s = nearbySegs[i];
       drawRoadSegmentCased(
@@ -207,6 +234,20 @@ export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
         half + (s.bz - hud.z) * scale,
         scale,
         'fill'
+      );
+    }
+    for (let i = 0; i < nearbySegs.length; i++) {
+      const s = nearbySegs[i];
+      if (s.kind !== 'highway' && s.kind !== 'runway') continue;
+      drawRoadSegmentCased(
+        ctx,
+        s,
+        half + (s.ax - hud.x) * scale,
+        half + (s.az - hud.z) * scale,
+        half + (s.bx - hud.x) * scale,
+        half + (s.bz - hud.z) * scale,
+        scale,
+        'center'
       );
     }
 

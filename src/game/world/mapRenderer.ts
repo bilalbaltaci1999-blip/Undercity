@@ -1,7 +1,17 @@
 import { RoadSegment } from '../types';
 import { computeChunkBuildingLots } from './chunkBuilder';
+import { CIVIC_LANDMARKS, CivicLandmarkSpec } from './civicProps';
 import { RoadNetwork } from './roadNetwork';
-import { desertFactorAt, groundHeightAt } from './terrain';
+import {
+  desertFactorAt,
+  groundHeightAt,
+  isInAirportPlateau,
+  isInLogisticsPad,
+  isInMetroBasin,
+  isInPortDeck,
+  isInRacewayPad,
+  isInWestTownPad,
+} from './terrain';
 import { CHUNK_GRID, WATER_LEVEL, WORLD_HALF, WORLD_SIZE, fbm2D } from './worldConfig';
 
 export const MAP_TERRAIN_SIZE = 512;
@@ -9,10 +19,150 @@ export const MAP_BUILDINGS_SIZE = 768;
 
 export const MAP_OCEAN_DEEP = '#0a3352';
 
+export const CIVIC_LANDMARK_META: Record<
+  CivicLandmarkSpec['kind'],
+  { label: string; desc: string; color: string }
+> = {
+  hospital: { label: 'UNDERCITY Hastanesi', desc: 'Acil servis, helikopter pisti ve 24 saat sağlık merkezi', color: '#dc2626' },
+  police: { label: 'Emniyet Müdürlüğü', desc: 'Merkez polis karakolu ve güvenlik kompleksi', color: '#2563eb' },
+  fire: { label: 'Merkez İtfaiye', desc: 'İtfaiye istasyonu ve müdahale kulesi', color: '#ea580c' },
+  gas: { label: 'Akaryakıt İstasyonu', desc: '24/7 petrol istasyonu ve yol kenarı market', color: '#ef4444' },
+  dealer: { label: 'Oto Galerisi', desc: 'Lüks otomobil ve motosiklet showroomu', color: '#f59e0b' },
+  mall: { label: 'Metropol AVM', desc: 'Cam kubbeli alışveriş ve yaşam merkezi', color: '#6366f1' },
+  supermarket: { label: 'Süpermarket', desc: 'Geniş otoparklı şehir süpermarketi', color: '#22c55e' },
+  parking: { label: 'Katlı Otopark', desc: 'Çok katlı merkez araç otoparkı', color: '#38bdf8' },
+  construction: { label: 'İnşaat Sahası', desc: 'Yüksek vinçli aktif şantiye kulesi', color: '#eab308' },
+  cafe: { label: 'Meydan Kafe', desc: 'Açık teraslı restoran ve kahve noktası', color: '#d97706' },
+};
+
+/** Draws a crisp recognizable top-down footprint for any CIVIC_LANDMARK (shared by satellite atlas & minimap) */
+export function drawCivicLandmarkFootprint(
+  ctx: CanvasRenderingContext2D,
+  lm: CivicLandmarkSpec,
+  sx: number,
+  sy: number,
+  pxPerM: number
+): void {
+  const w = Math.max(4, lm.halfW * 2 * pxPerM);
+  const d = Math.max(4, lm.halfD * 2 * pxPerM);
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(-lm.rotY);
+
+  // Subtle ambient contact shadow
+  ctx.fillStyle = 'rgba(12, 16, 22, 0.5)';
+  ctx.fillRect(-w * 0.5 + 1.4, -d * 0.5 + 1.4, w, d);
+
+  switch (lm.kind) {
+    case 'hospital': {
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, Math.max(1.2, d * 0.14));
+      // Red cross on left roof
+      const cx = -w * 0.22;
+      const cs = Math.max(2.2, Math.min(w, d) * 0.16);
+      ctx.fillRect(cx - cs * 0.26, -cs * 0.8, cs * 0.52, cs * 1.6);
+      ctx.fillRect(cx - cs * 0.8, -cs * 0.26, cs * 1.6, cs * 0.52);
+      // Helipad circle on right roof
+      if (w >= 9) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(w * 0.22, -d * 0.06, Math.max(1.8, cs * 0.85), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'police': {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = Math.max(1, pxPerM * 1.4);
+      ctx.strokeRect(-w * 0.44, -d * 0.44, w * 0.88, d * 0.88);
+      break;
+    }
+    case 'fire': {
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(w * 0.16, -d * 0.38, w * 0.28, d * 0.4);
+      break;
+    }
+    case 'gas': {
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(-w * 0.45, -d * 0.2, w * 0.9, d * 0.5);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(-w * 0.45, d * 0.16, w * 0.9, Math.max(1, d * 0.14));
+      break;
+    }
+    case 'mall': {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.fillStyle = '#60a5fa';
+      ctx.beginPath();
+      ctx.ellipse(0, -d * 0.06, Math.max(2, w * 0.26), Math.max(1.8, d * 0.24), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      break;
+    }
+    case 'parking': {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(-w * 0.42, -d * 0.42, w * 0.84, d * 0.84);
+      if (w >= 9) {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = `700 ${Math.max(5, Math.min(9, d * 0.52))}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', 0, 0.3);
+      }
+      break;
+    }
+    case 'construction': {
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(-w * 0.45, -d * 0.45, w * 0.9, d * 0.9);
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = Math.max(1.1, pxPerM * 1.4);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.35, d * 0.1);
+      ctx.lineTo(-w * 0.55, d * 0.1);
+      ctx.stroke();
+      break;
+    }
+    case 'dealer': {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(-w * 0.48, d * 0.25, w * 0.96, Math.max(1, d * 0.18));
+      break;
+    }
+    case 'supermarket': {
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(-w * 0.5, -d * 0.5, w, d);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(-w * 0.48, d * 0.28, w * 0.96, Math.max(1, d * 0.18));
+      break;
+    }
+    case 'cafe': {
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(-w * 0.44, -d * 0.46, w * 0.88, d * 0.52);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(-w * 0.4, d * 0.08, w * 0.8, d * 0.34);
+      break;
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * High-resolution photorealistic satellite-style atlas baked directly from
  * UNDERCITY's live 12 × 12 km terrain heightfield, river, harbor bay, crater lake,
- * golden desert canyon, landmarks, and real 3D building generator.
+ * golden desert canyon, landmarks, civic buildings, and real 3D building generator.
  */
 export class CityMapAtlas {
   public readonly terrainCanvas: HTMLCanvasElement;
@@ -69,17 +219,23 @@ export class CityMapAtlas {
           b = 186 - depth * 102 + seaGrain * 0.9;
 
           // Bright shallow reef turquoise halo
-          if (h > WATER_LEVEL - 1.25) {
-            const shelf = 1 - Math.max(0, (WATER_LEVEL - h) / 1.25);
+          if (h > WATER_LEVEL - 1.35) {
+            const shelf = 1 - Math.max(0, (WATER_LEVEL - h) / 1.35);
             r += shelf * 46;
             g += shelf * 56;
             b += shelf * 36;
           }
+          // Subtle bathymetry ring contour separating coastal shelf & open ocean
+          if (h > WATER_LEVEL - 3.6 && h < WATER_LEVEL - 3.25) {
+            r += 10;
+            g += 14;
+            b += 18;
+          }
           // Crisp surf foam right along beaches, river edges & islets
-          if (h > WATER_LEVEL - 0.22) {
-            r += 75;
-            g += 62;
-            b += 54;
+          if (h > WATER_LEVEL - 0.24) {
+            r += 78;
+            g += 66;
+            b += 58;
           }
         } else {
           // Strong NW directional hillshade for realistic aerial satellite depth
@@ -94,30 +250,23 @@ export class CityMapAtlas {
           const macroTex = fbm2D(wx, wz, 780, 2, 233) - 0.5;
           const desert = desertFactorAt(wx, wz);
 
-          const inAirport = wx > -4680 && wx < -2520 && wz > -1120 && wz < 160;
-          const inPort = wx > -3280 && wx < -2020 && wz > 1880 && wz < 2680;
-          const inLogistics = Math.hypot(wx - 3250, wz - 1380) < 880;
-          const inMetro = Math.hypot(wx, wz + 40) < 1680;
-          const inWestTown = Math.hypot(wx + 3650, wz - 980) < 560;
-          const inRace = Math.hypot((wx - 3750) * 0.9, wz + 380) < 820;
-
-          if (inAirport) {
+          if (isInAirportPlateau(wx, wz)) {
             // Crisp airport infield olive grass & slate tarmac ground
             r = 104 + grain * 14;
             g = 114 + grain * 14;
             b = 102 + grain * 10;
-          } else if (inPort) {
+          } else if (isInPortDeck(wx, wz)) {
             // Industrial dockyard concrete slab
             r = 116 + grain * 14;
             g = 122 + grain * 14;
             b = 128 + grain * 12;
-          } else if (inRace) {
+          } else if (isInRacewayPad(wx, wz)) {
             // Manicured raceway infield grass & gravel
             r = 88 + grain * 16;
             g = 118 + grain * 18;
             b = 70 + grain * 12;
-          } else if (inLogistics || inMetro || inWestTown) {
-            // Cohesive urban block slate/concrete pad (prevents downtown beach sand bug!)
+          } else if (isInLogisticsPad(wx, wz) || isInMetroBasin(wx, wz) || isInWestTownPad(wx, wz)) {
+            // Cohesive urban block slate/concrete pad
             r = 96 + grain * 14;
             g = 101 + grain * 14;
             b = 109 + grain * 14;
@@ -178,13 +327,22 @@ export class CityMapAtlas {
     const toPy = (wz: number) => ((wz + WORLD_HALF) / WORLD_SIZE) * size;
     const pxPerM = size / WORLD_SIZE;
 
-    // 1. Airport concrete apron, terminal blocks & taxiway shoulders
-    ctx.fillStyle = '#a2a7ad';
+    // 1. Airport concrete apron, terminal concourse, hangar & runway threshold bars
+    ctx.fillStyle = '#9ca3af';
     ctx.fillRect(toPx(-4520), toPy(-640), 1860 * pxPerM, 240 * pxPerM);
-    ctx.fillStyle = '#717882';
-    ctx.fillRect(toPx(-4120), toPy(-570), 760 * pxPerM, 95 * pxPerM);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(toPx(-3420), toPy(-600), 180 * pxPerM, 62 * pxPerM);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(toPx(-3500), toPy(-600), 70 * pxPerM, 62 * pxPerM);
+    // Crisp white threshold zebra stripes on twin runways
+    ctx.fillStyle = '#f8fafc';
+    for (const rz of [-720, -320]) {
+      for (const rx of [-4490, -2670]) {
+        ctx.fillRect(toPx(rx - 14), toPy(rz - 18), Math.max(1.5, 28 * pxPerM), Math.max(2, 36 * pxPerM));
+      }
+    }
 
-    // 2. Port concrete container yards & colorful shipping container stacks (SW LİMAN)
+    // 2. Port concrete container yards, shipping containers, piers & moored cargo ship (SW LİMAN)
     ctx.fillStyle = '#8b929a';
     ctx.fillRect(toPx(-3260), toPy(1920), 1210 * pxPerM, 720 * pxPerM);
     const cColors = ['#b91c1c', '#1d4ed8', '#d97706', '#0f766e', '#e5e7eb'];
@@ -199,6 +357,15 @@ export class CityMapAtlas {
         );
       }
     }
+    // Harbor piers & moored cargo container ship
+    ctx.fillStyle = '#92400e';
+    for (let i = -1; i <= 1; i++) {
+      ctx.fillRect(toPx(-2650 + i * 76 - 5), toPy(2635), Math.max(1.4, 10 * pxPerM), Math.max(4, 130 * pxPerM));
+    }
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(toPx(-2815), toPy(2684), Math.max(2.2, 20 * pxPerM), Math.max(5, 108 * pxPerM));
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(toPx(-2813), toPy(2705), Math.max(1.6, 16 * pxPerM), Math.max(3, 54 * pxPerM));
 
     // 3. Raceway infield grandstand & red/white pit strip
     ctx.fillStyle = '#d1d5db';
@@ -221,6 +388,18 @@ export class CityMapAtlas {
     ctx.ellipse(0, 0, Math.max(4, 52 * pxPerM), Math.max(5, 72 * pxPerM), 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+
+    // 4b. Crater Lake wooden viewing pier & SE coastal lighthouse beacon
+    ctx.fillStyle = '#a16207';
+    ctx.fillRect(toPx(-4.5), toPy(-2965), Math.max(1.6, 9 * pxPerM), Math.max(4, 68 * pxPerM));
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(toPx(3650), toPy(3180), Math.max(2.2, 22 * pxPerM), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(toPx(3650), toPy(3180), Math.max(1.1, 10 * pxPerM), 0, Math.PI * 2);
+    ctx.fill();
 
     // 5. Real deterministic 3D building footprints with strong aerial shadow relief
     let count = 0;
@@ -272,6 +451,13 @@ export class CityMapAtlas {
       }
     }
 
+    // 6. All 12 Civic Landmarks baked 1-to-1 on the satellite atlas
+    for (let i = 0; i < CIVIC_LANDMARKS.length; i++) {
+      const lm = CIVIC_LANDMARKS[i];
+      drawCivicLandmarkFootprint(ctx, lm, toPx(lm.x), toPy(lm.z), pxPerM);
+      count++;
+    }
+
     return { canvas, count };
   }
 }
@@ -284,7 +470,7 @@ export function drawRoadSegmentCased(
   x1: number,
   y1: number,
   scale: number,
-  pass: 'casing' | 'fill'
+  pass: 'casing' | 'fill' | 'center'
 ): void {
   const baseW = Math.max(
     s.kind === 'runway'
@@ -303,14 +489,16 @@ export function drawRoadSegmentCased(
   ctx.moveTo(x0, y0);
   ctx.lineTo(x1, y1);
   ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
   if (pass === 'casing') {
     ctx.lineWidth = baseW + (s.kind === 'highway' ? 2.4 : 1.3);
     ctx.strokeStyle =
       s.kind === 'mountain'
         ? 'rgba(54, 48, 38, 0.72)'
-        : 'rgba(36, 42, 50, 0.78)';
-  } else {
+        : 'rgba(30, 36, 44, 0.82)';
+    ctx.stroke();
+  } else if (pass === 'fill') {
     ctx.lineWidth = baseW;
     ctx.strokeStyle =
       s.kind === 'highway'
@@ -326,6 +514,13 @@ export function drawRoadSegmentCased(
                 : s.kind === 'arterial'
                   ? '#babfc7'
                   : '#a3a8b0';
+    ctx.stroke();
+  } else if (s.kind === 'highway' || s.kind === 'runway') {
+    ctx.save();
+    ctx.lineWidth = s.kind === 'runway' ? Math.max(0.8, 1.4 * scale) : Math.max(0.6, 0.85 * scale);
+    ctx.setLineDash(s.kind === 'runway' ? [4, 4] : [3, 4]);
+    ctx.strokeStyle = s.kind === 'runway' ? 'rgba(248,250,252,0.75)' : 'rgba(245,158,11,0.55)';
+    ctx.stroke();
+    ctx.restore();
   }
-  ctx.stroke();
 }

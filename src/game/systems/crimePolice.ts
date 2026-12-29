@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CrimeCategory, CrimeLogEntry } from '../types';
 import { RoadNetwork } from '../world/roadNetwork';
-import { roadDeckYAt } from '../world/terrain';
+import { groundHeightAt, roadDeckYAt } from '../world/terrain';
+import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 
 interface PoliceUnit {
   group: THREE.Group;
@@ -15,6 +16,11 @@ interface PoliceUnit {
   stuckTimer: number;
   prevX: number;
   prevZ: number;
+  avoidTimer: number;
+  avoidSide: number;
+  wallHits: number;
+  detourX: number | null;
+  detourZ: number | null;
 }
 
 /**
@@ -78,9 +84,9 @@ export class CrimePoliceSystem {
     const now = performance.now();
     // Deduplicate identical crimes within a short window
     const key = `${category}`;
-    const lastAt = this.lastCrimeByKey.get(key) ?? 0;
+    const lastAt = this.lastCrimeByKey.get(key);
     const minInterval = category === 'speeding' ? 6000 : category === 'collision_traffic' ? 2800 : 3500;
-    if (now - lastAt < minInterval) return { escalated: false, newLevel: this.wantedLevel };
+    if (lastAt !== undefined && now - lastAt < minInterval) return { escalated: false, newLevel: this.wantedLevel };
     this.lastCrimeByKey.set(key, now);
 
     const entry: CrimeLogEntry = {
@@ -134,23 +140,38 @@ export class CrimePoliceSystem {
     }
   }
 
-  private spawnPoliceUnit(px: number, pz: number): void {
-    // Pick a real road node between 120m and 290m away so police NEVER teleport on top of player
+  private spawnPoliceUnit(
+    px: number,
+    pz: number,
+    resolveWorldCollision?: (x: number, z: number, radius: number, entityY: number) => { x: number; z: number; collided: boolean }
+  ): void {
+    // Pick a real road node between 110m and 320m away, spaced apart from existing units & clear of walls
     let chosenX = px + 180;
     let chosenZ = pz + 120;
-    let bestDelta = Infinity;
+    let bestScore = Infinity;
     for (let i = 0; i < this.roads.nodes.length; i++) {
       const n = this.roads.nodes[i];
       const d = Math.hypot(n.x - px, n.z - pz);
-      if (d > 110 && d < 320) {
-        const delta = Math.abs(d - 185) + Math.random() * 45;
-        if (delta < bestDelta) {
-          bestDelta = delta;
-          chosenX = n.x;
-          chosenZ = n.z;
+      if (d <= 110 || d >= 320) continue;
+      let tooCloseToUnit = false;
+      for (let j = 0; j < this.units.length; j++) {
+        if (Math.hypot(n.x - this.units[j].x, n.z - this.units[j].z) < 42) {
+          tooCloseToUnit = true;
+          break;
         }
       }
+      if (tooCloseToUnit) continue;
+      const ny = roadDeckYAt(n.x, n.z) + 0.06;
+      if (resolveWorldCollision && resolveWorldCollision(n.x, n.z, 1.8, ny).collided) continue;
+      const score = Math.abs(d - 185) + Math.random() * 45;
+      if (score < bestScore) {
+        bestScore = score;
+        chosenX = n.x;
+        chosenZ = n.z;
+      }
     }
+    chosenX = clampToWorld(chosenX, 12);
+    chosenZ = clampToWorld(chosenZ, 12);
 
     const g = new THREE.Group();
     const body = new THREE.Mesh(this.bodyGeo, this.darkMat);
@@ -183,7 +204,7 @@ export class CrimePoliceSystem {
     this.units.push({
       group: g,
       x: chosenX,
-      y: wy,
+      y: Number.isFinite(wy) ? wy : WATER_LEVEL + 0.3,
       z: chosenZ,
       heading: Math.atan2(px - chosenX, pz - chosenZ),
       speed: 14,
@@ -192,6 +213,11 @@ export class CrimePoliceSystem {
       stuckTimer: 0,
       prevX: chosenX,
       prevZ: chosenZ,
+      avoidTimer: 0,
+      avoidSide: this.units.length % 2 === 0 ? 1 : -1,
+      wallHits: 0,
+      detourX: null,
+      detourZ: null,
     });
   }
 
@@ -200,9 +226,11 @@ export class CrimePoliceSystem {
     px: number,
     pz: number,
     inSafeZone: boolean,
-    maxUnitsAllowed: number
+    maxUnitsAllowed: number,
+    resolveWorldCollision?: (x: number, z: number, radius: number, entityY: number) => { x: number; z: number; collided: boolean }
   ): { clearedWanted: boolean; playerHitIntensity: number } {
-    this.sirenClock += dt;
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
+    this.sirenClock += safeDt;
     const strobe = Math.floor(this.sirenClock * 8.5) % 2 === 0;
     this.redMat.color.setHex(strobe ? 0xff1e2d : 0x3b0c10);
     this.blueMat.color.setHex(strobe ? 0x0c2142 : 0x2288ff);
@@ -215,7 +243,7 @@ export class CrimePoliceSystem {
 
     if (inSafeZone) {
       // Safe zone rapidly drops wanted level
-      this.wantedHeat = Math.max(0, this.wantedHeat - dt * 55);
+      this.wantedHeat = Math.max(0, this.wantedHeat - safeDt * 55);
       if (this.wantedHeat <= 1) {
         this.clearWanted();
         return { clearedWanted: true, playerHitIntensity: 0 };
@@ -226,9 +254,9 @@ export class CrimePoliceSystem {
 
     // Desired number of pursuing patrol units scaled by wanted level and device cap
     const targetUnits = Math.min(maxUnitsAllowed, this.wantedLevel <= 1 ? 1 : this.wantedLevel <= 3 ? 2 : 3);
-    this.spawnCooldown -= dt;
+    this.spawnCooldown -= safeDt;
     if (this.units.length < targetUnits && this.spawnCooldown <= 0) {
-      this.spawnPoliceUnit(px, pz);
+      this.spawnPoliceUnit(px, pz, resolveWorldCollision);
       this.spawnCooldown = 3.2;
     }
 
@@ -237,8 +265,21 @@ export class CrimePoliceSystem {
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
+      if (!Number.isFinite(u.x) || !Number.isFinite(u.z) || !Number.isFinite(u.heading) || !Number.isFinite(u.speed)) {
+        const safe = this.roads.findSafeRoadPoint(px + 120, pz + 120);
+        u.x = safe.x;
+        u.z = safe.z;
+        u.heading = safe.heading;
+        u.speed = 10;
+        u.avoidTimer = 0;
+        u.wallHits = 0;
+        u.detourX = null;
+        u.detourZ = null;
+      }
+
       const dist = Math.hypot(px - u.x, pz - u.z);
-      if (dist < 145) {
+      const unitHasLos = dist < 145;
+      if (unitHasLos) {
         anyHasLos = true;
         u.lastKnownX = px;
         u.lastKnownZ = pz;
@@ -246,36 +287,154 @@ export class CrimePoliceSystem {
         this.lastKnownZ = pz;
       }
 
-      const goalX = anyHasLos ? px : u.lastKnownX;
-      const goalZ = anyHasLos ? pz : u.lastKnownZ;
+      // If unit is following a temporary road detour around a block, release once reached
+      if (u.detourX !== null && u.detourZ !== null) {
+        if (Math.hypot(u.detourX - u.x, u.detourZ - u.z) < 12 || u.avoidTimer <= 0) {
+          u.detourX = null;
+          u.detourZ = null;
+        }
+      }
+
+      const goalX = u.detourX !== null ? u.detourX : unitHasLos ? px : u.lastKnownX;
+      const goalZ = u.detourZ !== null ? u.detourZ : unitHasLos ? pz : u.lastKnownZ;
       const dx = goalX - u.x;
       const dz = goalZ - u.z;
       const dGoal = Math.hypot(dx, dz) || 1;
 
-      const targetYaw = Math.atan2(dx, dz);
+      // Subtle flanking offset when multiple units have LOS so they fan out instead of single-file stacking
+      let targetYaw = Math.atan2(dx, dz);
+      if (unitHasLos && this.units.length > 1 && dist > 18 && u.detourX === null) {
+        const flank = ((i % 2 === 0 ? 1 : -1) * Math.min(0.28, 12 / dist));
+        targetYaw += flank;
+      }
+
+      // Forward obstacle feeler probe before accelerating straight into a wall
+      if (resolveWorldCollision && u.avoidTimer <= 0 && u.speed > 4) {
+        const lookDist = Math.min(9.5, 4.5 + u.speed * 0.25);
+        const fxProbe = u.x + Math.sin(u.heading) * lookDist;
+        const fzProbe = u.z + Math.cos(u.heading) * lookDist;
+        if (resolveWorldCollision(fxProbe, fzProbe, 1.55, u.y).collided) {
+          const leftClear = !resolveWorldCollision(
+            u.x + Math.sin(u.heading + 0.85) * (lookDist * 0.9),
+            u.z + Math.cos(u.heading + 0.85) * (lookDist * 0.9),
+            1.55,
+            u.y
+          ).collided;
+          const rightClear = !resolveWorldCollision(
+            u.x + Math.sin(u.heading - 0.85) * (lookDist * 0.9),
+            u.z + Math.cos(u.heading - 0.85) * (lookDist * 0.9),
+            1.55,
+            u.y
+          ).collided;
+          u.avoidSide = leftClear && !rightClear ? 1 : rightClear && !leftClear ? -1 : u.avoidSide;
+          u.avoidTimer = 0.65;
+        }
+      }
+
+      if (u.avoidTimer > 0) {
+        u.avoidTimer = Math.max(0, u.avoidTimer - safeDt);
+        targetYaw = u.heading + u.avoidSide * 1.1;
+      }
+
       let diff = targetYaw - u.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      u.heading += Math.max(-2.6 * dt, Math.min(2.6 * dt, diff * 3.4 * dt));
+      const turnCap = u.avoidTimer > 0 ? 3.4 * safeDt : 2.8 * safeDt;
+      u.heading += Math.max(-turnCap, Math.min(turnCap, diff * 3.8 * safeDt));
 
       const maxSpd = 18 + this.wantedLevel * 4.2;
-      const targetSpd = dGoal < 8 ? 5 : maxSpd;
-      u.speed += (targetSpd - u.speed) * Math.min(1, dt * 3.5);
+      const targetSpd = u.avoidTimer > 0 ? maxSpd * 0.58 : dGoal < 8 ? 5 : maxSpd;
+      u.speed += (targetSpd - u.speed) * Math.min(1, safeDt * 3.5);
 
-      u.x += Math.sin(u.heading) * u.speed * dt;
-      u.z += Math.cos(u.heading) * u.speed * dt;
-      u.y = roadDeckYAt(u.x, u.z) + 0.06;
+      let nextX = u.x + Math.sin(u.heading) * u.speed * safeDt;
+      let nextZ = u.z + Math.cos(u.heading) * u.speed * safeDt;
+      if (resolveWorldCollision) {
+        const col = resolveWorldCollision(nextX, nextZ, 1.55, u.y);
+        if (col.collided) {
+          nextX = col.x;
+          nextZ = col.z;
+          u.speed *= 0.35;
+          u.wallHits++;
+          // Probe left/right to choose the clearer escape angle
+          const leftHit = resolveWorldCollision(
+            nextX + Math.sin(u.heading + 0.9) * 4.2,
+            nextZ + Math.cos(u.heading + 0.9) * 4.2,
+            1.55,
+            u.y
+          ).collided;
+          const rightHit = resolveWorldCollision(
+            nextX + Math.sin(u.heading - 0.9) * 4.2,
+            nextZ + Math.cos(u.heading - 0.9) * 4.2,
+            1.55,
+            u.y
+          ).collided;
+          if (leftHit && !rightHit) u.avoidSide = -1;
+          else if (rightHit && !leftHit) u.avoidSide = 1;
+          else u.avoidSide = -u.avoidSide;
+          u.heading += u.avoidSide * Math.min(0.65, 2.2 * safeDt);
+          u.avoidTimer = Math.max(u.avoidTimer, 0.9);
+          // After repeated wall impacts, pick a road detour point to clear the block
+          if (u.wallHits >= 6) {
+            const sideDist = 26;
+            const probe = this.roads.findSafeRoadPoint(
+              nextX + Math.sin(u.heading + u.avoidSide * 1.4) * sideDist,
+              nextZ + Math.cos(u.heading + u.avoidSide * 1.4) * sideDist
+            );
+            u.detourX = probe.x;
+            u.detourZ = probe.z;
+            u.avoidTimer = 2.4;
+            u.wallHits = 0;
+          }
+        } else if (u.wallHits > 0) {
+          u.wallHits = Math.max(0, u.wallHits - 1);
+        }
+      }
+
+      u.x = clampToWorld(nextX, 8);
+      u.z = clampToWorld(nextZ, 8);
+
+      // Multi-unit separation so patrol cars never stack inside each other
+      for (let j = 0; j < this.units.length; j++) {
+        if (i === j) continue;
+        const other = this.units[j];
+        const sdx = u.x - other.x;
+        const sdz = u.z - other.z;
+        const sd = Math.hypot(sdx, sdz);
+        const minSep = 4.6;
+        if (sd < minSep && sd > 0.001) {
+          const push = (minSep - sd) * 0.5;
+          const sepX = u.x + (sdx / sd) * push;
+          const sepZ = u.z + (sdz / sd) * push;
+          if (resolveWorldCollision) {
+            const sc = resolveWorldCollision(sepX, sepZ, 1.55, u.y);
+            u.x = sc.x;
+            u.z = sc.z;
+          } else {
+            u.x = sepX;
+            u.z = sepZ;
+          }
+        }
+      }
+
+      const onRoad = this.roads.isPointOnRoad(u.x, u.z, 3.2);
+      const targetY = onRoad
+        ? roadDeckYAt(u.x, u.z) + 0.06
+        : Math.max(WATER_LEVEL + 0.25, groundHeightAt(u.x, u.z));
+      u.y = Number.isFinite(targetY) ? targetY : WATER_LEVEL + 0.3;
 
       // Safe stuck detection: gently snap onto nearest road segment direction without teleporting near player
       const moved = Math.hypot(u.x - u.prevX, u.z - u.prevZ);
       if (moved < 0.05) {
-        u.stuckTimer += dt;
+        u.stuckTimer += safeDt;
         if (u.stuckTimer > 2.0) {
           const safe = this.roads.findSafeRoadPoint(u.x, u.z);
           u.x = safe.x;
           u.z = safe.z;
           u.heading = safe.heading;
           u.stuckTimer = 0;
+          u.wallHits = 0;
+          u.detourX = null;
+          u.detourZ = null;
         }
       } else {
         u.stuckTimer = 0;
@@ -283,11 +442,17 @@ export class CrimePoliceSystem {
       u.prevX = u.x;
       u.prevZ = u.z;
 
-      // Keep units gently separated from player on bump
-      if (dist < 3.6 && dist > 0.01) {
-        const push = (3.6 - dist) * 0.5;
-        u.x -= ((px - u.x) / dist) * push;
-        u.z -= ((pz - u.z) / dist) * push;
+      // Keep units gently separated from player on bump (re-check walls)
+      const postDist = Math.hypot(px - u.x, pz - u.z);
+      if (postDist < 3.6 && postDist > 0.01) {
+        const push = (3.6 - postDist) * 0.5;
+        u.x -= ((px - u.x) / postDist) * push;
+        u.z -= ((pz - u.z) / postDist) * push;
+        if (resolveWorldCollision) {
+          const colAfter = resolveWorldCollision(u.x, u.z, 1.55, u.y);
+          u.x = colAfter.x;
+          u.z = colAfter.z;
+        }
         u.speed *= 0.45;
         playerHitIntensity = Math.max(playerHitIntensity, 0.55);
       }
@@ -302,9 +467,9 @@ export class CrimePoliceSystem {
     if (anyHasLos) {
       this.losTimer = 0;
     } else {
-      this.losTimer += dt;
+      this.losTimer += safeDt;
       if (this.losTimer > 3.5) {
-        this.wantedHeat = Math.max(0, this.wantedHeat - dt * (11 + (6 - this.wantedLevel) * 2));
+        this.wantedHeat = Math.max(0, this.wantedHeat - safeDt * (11 + (6 - this.wantedLevel) * 2));
         if (this.wantedHeat <= 1) {
           this.clearWanted();
           return { clearedWanted: true, playerHitIntensity: 0 };

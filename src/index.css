@@ -130,10 +130,64 @@ input[type="range"].uc-range::-webkit-slider-thumb {
   animation: ucMenuReveal 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes ucKenBurnsA {
+  0% {
+    transform: scale(1.02) translate3d(0%, 0%, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(-1.5%, -0.8%, 0);
+  }
+}
+
+@keyframes ucKenBurnsB {
+  0% {
+    transform: scale(1.08) translate3d(-1.2%, 0.5%, 0);
+  }
+  100% {
+    transform: scale(1.01) translate3d(0.6%, -0.6%, 0);
+  }
+}
+
+.uc-ken-burns-a {
+  will-change: transform;
+  animation: ucKenBurnsA 16s ease-out infinite alternate;
+}
+
+.uc-ken-burns-b {
+  will-change: transform;
+  animation: ucKenBurnsB 16s ease-out infinite alternate;
+}
+
+.uc-gta-title {
+  color: #f6f6f2;
+  text-shadow:
+    0 2px 0 rgba(0, 0, 0, 0.92),
+    0 6px 18px rgba(0, 0, 0, 0.78),
+    0 14px 38px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes ucSlideProgress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.uc-slide-progress {
+  transform-origin: left center;
+  will-change: transform;
+  animation: ucSlideProgress 7500ms linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .uc-sheen-bar,
   .uc-fog-layer,
-  .uc-menu-reveal {
+  .uc-menu-reveal,
+  .uc-ken-burns-a,
+  .uc-ken-burns-b,
+  .uc-slide-progress {
     animation: none !important;
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map, Settings, Camera, Volume2, VolumeX, Navigation, Smartphone, Star, ShieldCheck, Target } from 'lucide-react';
+import { Map, Settings, Camera, Volume2, VolumeX, Navigation, Smartphone, Star, ShieldCheck, Target, RotateCcw } from 'lucide-react';
 import { UndercityEngine } from './game/engine';
-import { HudSnapshot } from './game/types';
+import { DEFAULT_APPEARANCE, HudSnapshot } from './game/types';
 import { Minimap } from './components/Minimap';
 import { FullMapModal } from './components/FullMapModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -11,6 +11,7 @@ import { ShopModal } from './components/ShopModal';
 import { InteriorModal } from './components/InteriorModal';
 import { TouchControls } from './components/TouchControls';
 import { CinematicIntro } from './components/CinematicIntro';
+import { StoryOverlay } from './components/StoryOverlay';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { CityMapAtlas } from './game/world/mapRenderer';
 
@@ -97,6 +98,7 @@ const INITIAL_HUD: HudSnapshot = {
   radioPlaying: false,
   radioStation: 0,
   radioVolume: 0.45,
+  appearance: { ...DEFAULT_APPEARANCE },
 };
 
 export default function App() {
@@ -107,6 +109,8 @@ export default function App() {
   const phaseRef = useRef(hud.phase);
   phaseRef.current = hud.phase;
   const [lowPower, setLowPower] = useState(false);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [garageTitle, setGarageTitle] = useState<string | null>(null);
@@ -123,6 +127,8 @@ export default function App() {
     mapOpen || settingsOpen || garageTitle || activeShopId || activePropertyId || hud.activeInterior
   );
   const [nowClock, setNowClock] = useState(() => Date.now());
+  const [storyActive, setStoryActive] = useState(false);
+  const storySeenRef = useRef(false);
   const [touchOverride, setTouchOverride] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768;
@@ -154,24 +160,47 @@ export default function App() {
     const el = mountRef.current;
     if (!el) return;
 
-    const engine = new UndercityEngine(
-      el,
-      (snap) => setHud(snap),
-      (poiLabel) => {
-        setGarageTitle(poiLabel);
-      },
-      (shopId) => {
-        setActiveShopId(shopId);
-      },
-      (propertyId) => {
-        setActivePropertyId(propertyId);
-      }
-    );
-    engineRef.current = engine;
-    setLowPower(engine.isSoftwareRendering());
+    let disposed = false;
+    let engine: UndercityEngine | null = null;
 
-    // Real progressive async world boot (defers heavy satellite atlas until after intro)
-    void engine.boot();
+    try {
+      engine = new UndercityEngine(
+        el,
+        (snap) => {
+          if (!disposed) setHud(snap);
+        },
+        (poiLabel) => {
+          if (!disposed) setGarageTitle(poiLabel);
+        },
+        (shopId) => {
+          if (!disposed) setActiveShopId(shopId);
+        },
+        (propertyId) => {
+          if (!disposed) setActivePropertyId(propertyId);
+        },
+        (lost) => {
+          if (!disposed) setContextLost(lost);
+        }
+      );
+      engineRef.current = engine;
+      setLowPower(engine.isSoftwareRendering());
+      setBootError(null);
+
+      // Real progressive async world boot (defers heavy satellite atlas until after intro)
+      void engine.boot().catch((err: unknown) => {
+        if (disposed) return;
+        const msg = err instanceof Error ? err.message : 'Oyun dünyası yüklenirken hata oluştu.';
+        console.error('UNDERCITY boot error:', err);
+        setBootError(msg);
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'WebGL grafik motoru başlatılamadı. Tarayıcı donanım hızlandırmasını kontrol et.';
+      console.error('UNDERCITY init error:', err);
+      setBootError(msg);
+    }
 
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -191,14 +220,14 @@ export default function App() {
         closePhone();
         setActiveShopId(null);
         setActivePropertyId(null);
-        engine.exitInterior();
+        engineRef.current?.exitInterior();
         return;
       }
 
       if (isTyping) return;
 
       if (e.code === 'KeyM') {
-        if (phaseRef.current === 'playing' || phaseRef.current === 'menu') {
+        if (phaseRef.current === 'playing') {
           setMapOpen((prev) => !prev);
         }
       } else if (e.code === 'KeyP') {
@@ -214,11 +243,12 @@ export default function App() {
     window.addEventListener('keydown', onKey);
 
     return () => {
+      disposed = true;
       window.removeEventListener('keydown', onKey);
       if (phoneCloseTimerRef.current !== null) {
         window.clearTimeout(phoneCloseTimerRef.current);
       }
-      engine.dispose();
+      engine?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -251,21 +281,28 @@ export default function App() {
 
   // Lazily bake satellite map atlas when user opens the map or during quiet menu/play idle time
   useEffect(() => {
-    if (mapAtlas) return;
+    if (mapAtlas || bootError) return;
     if (hud.phase === 'loading' || hud.phase === 'intro') return;
     const engine = engineRef.current;
     if (!engine) return;
+    const buildAtlas = () => {
+      try {
+        setMapAtlas(engine.world.getMapAtlas());
+      } catch (err) {
+        console.error('Map atlas build failed:', err);
+      }
+    };
     if (mapOpen) {
-      setMapAtlas(engine.world.getMapAtlas());
+      buildAtlas();
       return;
     }
     const timer = window.setTimeout(() => {
       if (engineRef.current === engine && !engine.world.hasMapAtlas()) {
-        setMapAtlas(engine.world.getMapAtlas());
+        buildAtlas();
       }
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [hud.phase, mapOpen, mapAtlas]);
+  }, [hud.phase, mapOpen, mapAtlas, bootError]);
 
   const formatClock = (h: number) => {
     const hrs = Math.floor(h) % 24;
@@ -289,25 +326,88 @@ export default function App() {
     .filter((n) => nowClock - n.createdAt < 4500)
     .slice(0, 3);
 
+  const hasSavedProgress =
+    hud.discoveredCount > 1 ||
+    hud.cash !== 1250 ||
+    hud.completedMissionCount > 0 ||
+    hud.completedEventCount > 0 ||
+    hud.ownedProperties.length > 0;
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0a0b0e]">
       {/* Dedicated isolated WebGL Canvas container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Premium Cinematic Loading, Intro Sequence & Live Main Menu */}
-      {hud.phase !== 'playing' && (
+      {/* Safe Boot / WebGL Initialization Recovery Overlay */}
+      {bootError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0b0e] p-6">
+          <div className="hud-panel-solid w-full max-w-md rounded-[4px] p-6 sm:p-8 text-center">
+            <h1 className="uc-metallic-text font-display text-3xl font-bold tracking-[0.14em]">
+              UNDERCITY
+            </h1>
+            <div className="mx-auto mt-3 h-[2px] w-16 bg-[#E53945]" />
+            <h2 className="mt-5 font-display text-base sm:text-lg font-semibold text-[#f2f2ee]">
+              Şehir başlatılamadı
+            </h2>
+            <p className="mt-2 text-xs sm:text-sm text-[#aeb5be] leading-relaxed">
+              Grafik motoru yüklenirken beklenmeyen bir sorun oluştu. Sayfayı yenileyerek tekrar deneyebilirsin.
+            </p>
+            <p className="mt-3 text-[11px] font-mono-num text-[#aeb5be]/75 break-words border-t border-white/10 pt-3">
+              {bootError}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-6 inline-flex h-11 items-center justify-center gap-2 rounded-[3px] bg-[#E53945] px-6 font-display text-sm font-semibold tracking-[0.08em] text-[#f2f2ee] transition-colors hover:bg-[#c82b36] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f2f2ee] cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              <span>Yeniden Dene</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-destructive WebGL Context Lost Notice */}
+      {!bootError && contextLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0b0e]/85 p-6">
+          <div className="hud-panel-solid w-full max-w-sm rounded-[4px] p-6 text-center">
+            <h2 className="font-display text-base font-semibold text-[#f2f2ee]">
+              Grafik bağlantısı yenileniyor
+            </h2>
+            <p className="mt-2 text-xs text-[#aeb5be] leading-relaxed">
+              Tarayıcı grafik belleğini geri yüklediğinde oyun kaldığı yerden devam eder.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-[3px] bg-[#252b35] px-4 text-xs font-medium text-[#f2f2ee] hover:bg-[#323a47] cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Sayfayı Yenile</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* GTA-Inspired Key-Art Loading, Intro Sequence & Pure Main Menu */}
+      {!bootError && hud.phase !== 'playing' && (
         <CinematicIntro
           hud={hud}
           lowPower={lowPower}
+          hasProgress={hasSavedProgress}
           onRegisterIntroTick={(cb) => engineRef.current?.setIntroTickListener(cb)}
-          onStartGame={() => engineRef.current?.startGame()}
-          onOpenGarage={() => setGarageTitle('Merkez Garajı')}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onStartGame={(spawn) => {
+            setMapOpen(false);
+            setSettingsOpen(false);
+            setGarageTitle(null);
+            engineRef.current?.startGame(spawn);
+            if (!storySeenRef.current) {
+              storySeenRef.current = true;
+              setStoryActive(true);
+            }
+          }}
           onSkipIntro={() => engineRef.current?.skipIntro()}
-          onReplayIntro={() => engineRef.current?.replayIntro()}
-          onSetQuality={(q) => engineRef.current?.setQuality(q)}
           onHover={() => engineRef.current?.playUiHover()}
-          onClickSound={(confirm) => engineRef.current?.playUiClick(confirm)}
         />
       )}
 
@@ -315,7 +415,7 @@ export default function App() {
       {hud.started && hud.phase === 'playing' && (
         <>
           {/* Top-Left: Real Minimap + District & Clock */}
-          <div className="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-1.5 sm:gap-2 pointer-events-auto">
+          <div className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-1.5 sm:gap-2 pointer-events-auto">
             <Minimap
               hud={hud}
               roads={engineRef.current?.world.roads ?? null}
@@ -379,7 +479,7 @@ export default function App() {
           </div>
 
           {/* Top-Right: Compact Functional Actions + Cash / Health / Wanted Stars */}
-          <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-1.5">
+          <div className="fixed top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-1.5">
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => (phoneOpen ? closePhone() : openPhone())}
@@ -451,7 +551,7 @@ export default function App() {
                     className={`w-3.5 h-3.5 ${
                       star <= hud.wantedLevel
                         ? hud.policeChasing
-                          ? 'text-red-500 fill-red-500 animate-pulse'
+                          ? 'text-red-500 fill-red-500'
                           : 'text-amber-400 fill-amber-400'
                         : 'text-zinc-700'
                     }`}
@@ -526,7 +626,7 @@ export default function App() {
 
           {/* Mobile Landscape Compact Center Speedometer (avoids overlapping pedals & steering) */}
           {hud.inVehicle && touchOverride && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 hud-panel px-3 py-1.5 rounded flex items-baseline gap-2 pointer-events-none">
+            <div className="fixed bottom-[max(0.85rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 hud-panel px-3 py-1.5 rounded flex items-baseline gap-2 pointer-events-none">
               <span className="font-display text-2xl font-bold text-white font-mono-num leading-none">
                 {hud.speedKmh}
               </span>
@@ -558,6 +658,7 @@ export default function App() {
               engine={engineRef.current}
               inVehicle={hud.inVehicle}
               hasPrompt={hud.prompt !== null}
+              promptAction={hud.prompt?.action ?? null}
             />
           )}
         </>
@@ -672,6 +773,16 @@ export default function App() {
           onSave={() => engineRef.current?.manualSave()}
           onOpenGarage={(label) => setGarageTitle(label)}
           onExitInterior={() => engineRef.current?.exitInterior()}
+          onSetAppearance={(patch) => engineRef.current?.setAppearance(patch)}
+        />
+      )}
+
+      {storyActive && hud.phase === 'playing' && (
+        <StoryOverlay
+          muted={hud.muted}
+          onSpeakBeat={(text, speaker) => engineRef.current?.speakStoryBeat(text, speaker)}
+          onStopVoice={() => engineRef.current?.stopVoiceover()}
+          onFinish={() => setStoryActive(false)}
         />
       )}
 

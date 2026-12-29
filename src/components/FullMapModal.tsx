@@ -29,7 +29,9 @@ import {
   getDistrictAt,
 } from '../game/world/districts';
 import { PROPERTIES, SHOPS } from '../game/systems/economy';
+import { CIVIC_LANDMARKS } from '../game/world/civicProps';
 import {
+  CIVIC_LANDMARK_META,
   CityMapAtlas,
   MAP_BUILDINGS_SIZE,
   MAP_OCEAN_DEEP,
@@ -291,6 +293,13 @@ export function FullMapModal({
       const s = visRoads[i];
       drawRoadSegmentCased(ctx, s, sxFn(s.ax), syFn(s.az), sxFn(s.bx), syFn(s.bz), curScale, 'fill');
     }
+    if (zoom >= 1.9) {
+      for (let i = 0; i < visRoads.length; i++) {
+        const s = visRoads[i];
+        if (s.kind !== 'highway' && s.kind !== 'runway') continue;
+        drawRoadSegmentCased(ctx, s, sxFn(s.ax), syFn(s.az), sxFn(s.bx), syFn(s.bz), curScale, 'center');
+      }
+    }
 
     // 5. Active A* GPS route ribbon
     if (hud.gpsRoute.length > 1) {
@@ -431,16 +440,21 @@ export function FullMapModal({
       ctx.fill();
     }
 
-    // 8e. Pursuing police units
+    // 8e. Pursuing police units (high-contrast dual red/blue siren ring)
     for (const pu of hud.policeUnitPositions) {
       const ux = sxFn(pu.x);
       const uy = syFn(pu.z);
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(ux, uy, 8, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.fillStyle = '#ff2233';
       ctx.beginPath();
-      ctx.arc(ux, uy, 5, 0, Math.PI * 2);
+      ctx.arc(ux, uy, 4.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
     }
 
@@ -528,8 +542,10 @@ export function FullMapModal({
 
   const selectWorldPoint = (wx: number, wz: number) => {
     const curScale = getScale(canvasDims.w, canvasDims.h, zoom);
+    const hitRadius = 22 / curScale;
+
     let bestPoi: InteractablePOI | null = null;
-    let bestPoiDist = 20 / curScale;
+    let bestPoiDist = hitRadius;
     for (const p of INTERACTABLE_POIS) {
       const d = Math.hypot(p.x - wx, p.z - wz);
       if (d < bestPoiDist) {
@@ -541,6 +557,36 @@ export function FullMapModal({
       setSelected({ kind: 'poi', item: bestPoi });
       setDrawerOpen(true);
       return;
+    }
+
+    // Also allow clicking directly on Shops, Safehouse Properties, and Civic Landmarks
+    for (const s of SHOPS) {
+      if (Math.hypot(s.x - wx, s.z - wz) < hitRadius) {
+        setSelected({ kind: 'pin', x: s.x, z: s.z, label: s.name, districtName: 'Mağaza' });
+        setDrawerOpen(true);
+        return;
+      }
+    }
+    for (const prop of PROPERTIES) {
+      if (Math.hypot(prop.x - wx, prop.z - wz) < hitRadius) {
+        setSelected({
+          kind: 'pin',
+          x: prop.x,
+          z: prop.z,
+          label: prop.name,
+          districtName: hud.ownedProperties.includes(prop.id) ? 'Mülkünüz (Güvenli Bölge)' : 'Satılık Mülk',
+        });
+        setDrawerOpen(true);
+        return;
+      }
+    }
+    for (const lm of CIVIC_LANDMARKS) {
+      if (Math.hypot(lm.x - wx, lm.z - wz) < Math.max(hitRadius, lm.clearRadius * 0.6)) {
+        const meta = CIVIC_LANDMARK_META[lm.kind];
+        setSelected({ kind: 'pin', x: lm.x, z: lm.z, label: meta.label, districtName: meta.desc });
+        setDrawerOpen(true);
+        return;
+      }
     }
 
     const clampedX = Math.max(-WORLD_HALF + 100, Math.min(WORLD_HALF - 100, Math.round(wx)));
@@ -633,9 +679,26 @@ export function FullMapModal({
             }}
             onWheel={(e) => {
               e.preventDefault();
-              setZoom((z) =>
-                Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z * (e.deltaY < 0 ? 1.18 : 0.85)).toFixed(2))))
-              );
+              const rect = canvasRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              const mx = e.clientX - rect.left;
+              const my = e.clientY - rect.top;
+              const factor = e.deltaY < 0 ? 1.18 : 0.85;
+              const oldScale = getScale(canvasDims.w, canvasDims.h, zoom);
+              const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((zoom * factor).toFixed(2))));
+              const newScale = getScale(canvasDims.w, canvasDims.h, nextZoom);
+              const wx = (mx - canvasDims.w * 0.5) / oldScale + panX;
+              const wz = (my - canvasDims.h * 0.5) / oldScale + panZ;
+              setZoom(nextZoom);
+              setPanX(clampPan(wx - (mx - canvasDims.w * 0.5) / newScale));
+              setPanZ(clampPan(wz - (my - canvasDims.h * 0.5) / newScale));
+            }}
+            onDoubleClick={(e) => {
+              const wp = screenToWorld(e.clientX, e.clientY);
+              if (!wp) return;
+              setPanX(clampPan(wp.wx));
+              setPanZ(clampPan(wp.wz));
+              setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.6).toFixed(2))));
             }}
             onTouchStart={(e) => {
               if (e.touches.length === 1) {
@@ -797,6 +860,13 @@ export function FullMapModal({
                       className="accent-red-600"
                     />
                   </label>
+                  <div className="border-t border-white/10 pt-2 mt-0.5 space-y-1 text-[10px] text-zinc-400">
+                    <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-yellow-400 shrink-0" /><span>Görev</span></div>
+                    <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" /><span>Mağaza</span></div>
+                    <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" /><span>Güvenli Ev</span></div>
+                    <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" /><span>Etkinlik</span></div>
+                    <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-red-600 shrink-0" /><span>Rota / Polis</span></div>
+                  </div>
                 </div>
               )}
             </div>

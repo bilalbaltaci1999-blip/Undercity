@@ -307,6 +307,9 @@ export class MaterialLibrary {
       roughness: 0.78,
       metalness: 0.08,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.asphaltArterial = new THREE.MeshStandardMaterial({
       map: arterialTex,
@@ -315,6 +318,9 @@ export class MaterialLibrary {
       roughness: 0.76,
       metalness: 0.1,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.asphaltHighway = new THREE.MeshStandardMaterial({
       map: hwyTex,
@@ -323,6 +329,9 @@ export class MaterialLibrary {
       roughness: 0.74,
       metalness: 0.12,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     this.asphaltRace = new THREE.MeshStandardMaterial({
       map: arterialTex,
@@ -332,6 +341,9 @@ export class MaterialLibrary {
       roughness: 0.74,
       metalness: 0.1,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     this.runwayMat = new THREE.MeshStandardMaterial({
       map: runwayTex,
@@ -470,9 +482,12 @@ export class MaterialLibrary {
     this.gpsLineMat = new THREE.MeshBasicMaterial({
       color: 0xef4444,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
 
     this.terrainMat = new THREE.MeshStandardMaterial({
