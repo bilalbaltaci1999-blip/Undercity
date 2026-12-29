@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { NpcRole, VoiceEmotion, VoiceRole } from '../types';
 import { RoadNetwork } from '../world/roadNetwork';
 import { roadDeckYAt } from '../world/terrain';
+import { ROAD_SURFACE_OFFSET, SIDEWALK_HEIGHT_ABOVE_ROAD } from '../world/worldConfig';
+import { WorldManager } from '../world/worldManager';
 
 type TrafficKind = 'sedan' | 'taxi' | 'suv' | 'van' | 'bus' | 'police';
 
@@ -8,6 +11,7 @@ interface TrafficCar {
   group: THREE.Group;
   kind: TrafficKind;
   colRadius: number;
+  halfLength: number;
   a: number;
   b: number;
   t: number; // 0..1 along segment
@@ -19,8 +23,22 @@ interface TrafficCar {
   policePhase: number;
 }
 
+export interface NpcInfo {
+  id: string;
+  name: string;
+  role: NpcRole;
+  voiceRole: VoiceRole;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
 interface Pedestrian {
+  id: string;
   group: THREE.Group;
+  headGroup: THREE.Group;
+  jawMesh: THREE.Mesh;
   legL: THREE.Mesh;
   legR: THREE.Mesh;
   armL: THREE.Mesh;
@@ -32,13 +50,26 @@ interface Pedestrian {
   speed: number;
   anim: number;
   x: number;
+  y: number;
   z: number;
-  state: 'walk' | 'pause' | 'react';
+  heading: number;
+  state: 'walk' | 'pause' | 'react' | 'talk';
   stateTimer: number;
   name: string;
+  role: NpcRole;
+  voiceRole: VoiceRole;
+  talkEmotion: VoiceEmotion;
+  talkLevel: number;
+  avoidX: number;
+  avoidZ: number;
 }
 
-const NPC_NAMES = ['Deniz', 'Emre', 'Can', 'Ece', 'Burak', 'Elif', 'Kaan', 'Zeynep', 'Murat', 'Buse'];
+const NPC_MALE_NAMES = ['Deniz', 'Emre', 'Can', 'Burak', 'Kaan', 'Murat', 'Tarık', 'Onur', 'Selim', 'Yusuf'];
+const NPC_FEMALE_NAMES = ['Ece', 'Elif', 'Zeynep', 'Buse', 'Defne', 'Derya', 'Melis', 'Cansu'];
+const POLICE_NAMES = ['Memur Hakan', 'Komiser Murat', 'Memur Serkan', 'Memur Leyla'];
+const SHOP_NAMES = ['Kemal Usta', 'Nihal Hanım', 'Saffet Abi', 'Metin Bey'];
+const MECH_NAMES = ['Tamirci Arda', 'Usta Gökhan', 'Sinan Usta'];
+const INFO_NAMES = ['Gölge', 'Ferit', 'Aylin'];
 
 const SEDAN_COLORS = [0x252b35, 0x7c2525, 0x4b5563, 0xd8dce2, 0x1e334a, 0x5c4f41, 0x3b4d3e, 0x62666d];
 const SUV_COLORS = [0x171a20, 0x2f3b4a, 0x8b8f94, 0x5e2828, 0x384438, 0xd4d4d0];
@@ -47,6 +78,13 @@ const NPC_SHIRTS = [0x252b35, 0x7a2e2e, 0x3b4f6b, 0x4b5c49, 0x8f8578, 0x6e262e, 
 const NPC_PANTS = [0x171a20, 0x202736, 0x353942, 0x4c463d];
 const NPC_SKINS = [0xe2b89b, 0xd1a384, 0xb88663, 0x8c6144, 0xedd0bc];
 const NPC_HAIR = [0x181617, 0x3b281e, 0x5c4028, 0x8a6d4b, 0x70757a];
+
+function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, 1 - Math.exp(-lambda * dt));
+}
 
 function makeSignTex(bg: string, fg: string, text: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -69,10 +107,15 @@ export class LivingCitySystem {
   public readonly group = new THREE.Group();
   private cars: TrafficCar[] = [];
   private npcs: Pedestrian[] = [];
+  private npcSeq = 0;
   private trafficLightTimer = 0;
   public trafficPhase = 0; // 0=NS green, 1=NS yellow, 2=EW green, 3=EW yellow
   private frameTick = 0;
   private sirenClock = 0;
+  private activeDialogueNpcId: string | null = null;
+  private activeNpcSpeaking = false;
+  private activeNpcEmotion: VoiceEmotion = 'neutral';
+  private activeNpcLipLevel = 0;
 
   // Shared geometries for zero-allocation spawns & light GPU footprint
   private readonly wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 12);
@@ -100,13 +143,18 @@ export class LivingCitySystem {
   private readonly npcNeckGeo = new THREE.CylinderGeometry(0.052, 0.06, 0.1, 7);
   private readonly npcHeadGeo = new THREE.SphereGeometry(0.125, 12, 10);
   private readonly npcHairGeo = new THREE.SphereGeometry(0.132, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.6);
+  private readonly npcEyeGeo = new THREE.SphereGeometry(0.018, 6, 6);
+  private readonly npcJawGeo = new THREE.BoxGeometry(0.075, 0.022, 0.03);
+  private readonly npcCapGeo = new THREE.CylinderGeometry(0.135, 0.14, 0.08, 10);
+  private readonly npcBrimGeo = new THREE.BoxGeometry(0.19, 0.018, 0.14);
+  private readonly npcBadgeGeo = new THREE.BoxGeometry(0.05, 0.05, 0.02);
+  private readonly npcApronGeo = new THREE.BoxGeometry(0.28, 0.42, 0.06);
   private readonly npcLegGeo = new THREE.CylinderGeometry(0.072, 0.056, 0.74, 8);
   private readonly npcShoeGeo = new THREE.BoxGeometry(0.1, 0.07, 0.2);
   private readonly npcArmGeo = new THREE.CylinderGeometry(0.05, 0.04, 0.52, 8);
   private readonly npcHandGeo = new THREE.SphereGeometry(0.042, 6, 6);
   private readonly npcPackGeo = new THREE.BoxGeometry(0.24, 0.32, 0.12);
 
-  // Shared small geometries (avoids allocating dozens of BoxGeometries per spawned car)
   private readonly busDestGeo = new THREE.BoxGeometry(1.7, 0.34, 0.08);
   private readonly busHlGeo = new THREE.BoxGeometry(1.9, 0.16, 0.08);
   private readonly busTlGeo = new THREE.BoxGeometry(1.9, 0.18, 0.08);
@@ -123,7 +171,6 @@ export class LivingCitySystem {
   private readonly policeBarBaseGeo = new THREE.BoxGeometry(1.1, 0.06, 0.28);
   private readonly policeLightGeo = new THREE.BoxGeometry(0.46, 0.11, 0.24);
 
-  // Shared materials + color material cache
   private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly headMat = new THREE.MeshBasicMaterial({ color: 0xfff6d1 });
   private lastHeadNight = true;
@@ -131,6 +178,9 @@ export class LivingCitySystem {
   private readonly trimMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.65, metalness: 0.35 });
   private readonly tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.05 });
   private readonly rimMat = new THREE.MeshStandardMaterial({ color: 0xaeb5be, roughness: 0.28, metalness: 0.85 });
+  private readonly eyeMat = new THREE.MeshBasicMaterial({ color: 0x14161a });
+  private readonly mouthMat = new THREE.MeshBasicMaterial({ color: 0x3b1818 });
+  private readonly badgeMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.25, metalness: 0.85 });
   private readonly tailMat = new THREE.MeshBasicMaterial({ color: 0xd9262e });
   private readonly policeRedMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
   private readonly policeBlueMat = new THREE.MeshBasicMaterial({ color: 0x1e6fff });
@@ -165,6 +215,33 @@ export class LivingCitySystem {
     scene.add(this.group);
   }
 
+  public setDialogueTarget(
+    npcId: string | null,
+    speaking: boolean,
+    emotion: VoiceEmotion,
+    lipLevel: number
+  ): void {
+    this.activeDialogueNpcId = npcId;
+    this.activeNpcSpeaking = Boolean(npcId) && speaking;
+    this.activeNpcEmotion = emotion;
+    this.activeNpcLipLevel = lipLevel;
+  }
+
+  public getNpcById(npcId: string): NpcInfo | null {
+    const p = this.npcs.find((n) => n.id === npcId);
+    if (!p) return null;
+    return {
+      id: p.id,
+      name: p.name,
+      role: p.role,
+      voiceRole: p.voiceRole,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      heading: p.heading,
+    };
+  }
+
   public setCounts(targetCars: number, targetNpcs: number, focusX: number, focusZ: number): void {
     while (this.cars.length > targetCars) {
       const c = this.cars.pop()!;
@@ -175,6 +252,10 @@ export class LivingCitySystem {
     }
 
     while (this.npcs.length > targetNpcs) {
+      const lastIdx = this.npcs.length - 1;
+      if (this.npcs[lastIdx].id === this.activeDialogueNpcId && this.npcs.length > 1) {
+        break;
+      }
       const p = this.npcs.pop()!;
       this.group.remove(p.group);
     }
@@ -195,6 +276,16 @@ export class LivingCitySystem {
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
+  private findSegmentWidth(a: number, b: number): number {
+    const na = this.roads.nodes[a];
+    const nb = this.roads.nodes[b];
+    if (!na || !nb) return 12;
+    const mx = (na.x + nb.x) * 0.5;
+    const mz = (na.z + nb.z) * 0.5;
+    const res = this.roads.distanceToNearestRoad(mx, mz);
+    return res.segment ? res.segment.width : 12;
+  }
+
   private pickTrafficKind(): TrafficKind {
     const r = Math.random();
     if (r < 0.34) return 'sedan';
@@ -203,6 +294,46 @@ export class LivingCitySystem {
     if (r < 0.82) return 'van';
     if (r < 0.91) return 'police';
     return 'bus';
+  }
+
+  private pickNpcRole(): { role: NpcRole; name: string; voiceRole: VoiceRole } {
+    const r = Math.random();
+    if (r < 0.14) {
+      return {
+        role: 'police',
+        name: POLICE_NAMES[Math.floor(Math.random() * POLICE_NAMES.length)],
+        voiceRole: 'police',
+      };
+    }
+    if (r < 0.28) {
+      return {
+        role: 'shopkeeper',
+        name: SHOP_NAMES[Math.floor(Math.random() * SHOP_NAMES.length)],
+        voiceRole: 'shopkeeper',
+      };
+    }
+    if (r < 0.38) {
+      return {
+        role: 'mechanic',
+        name: MECH_NAMES[Math.floor(Math.random() * MECH_NAMES.length)],
+        voiceRole: 'mechanic',
+      };
+    }
+    if (r < 0.46) {
+      return {
+        role: 'informant',
+        name: INFO_NAMES[Math.floor(Math.random() * INFO_NAMES.length)],
+        voiceRole: 'informant',
+      };
+    }
+    const female = Math.random() < 0.46;
+    return {
+      role: 'citizen',
+      name: female
+        ? NPC_FEMALE_NAMES[Math.floor(Math.random() * NPC_FEMALE_NAMES.length)]
+        : NPC_MALE_NAMES[Math.floor(Math.random() * NPC_MALE_NAMES.length)],
+      voiceRole: female ? 'citizen_f' : 'citizen_m',
+    };
   }
 
   private addFourWheels(g: THREE.Group, xOff: number, zOff: number, yOff: number, isBus = false): void {
@@ -223,11 +354,13 @@ export class LivingCitySystem {
   private spawnCar(fx: number, fz: number): void {
     const g = new THREE.Group();
     const kind = this.pickTrafficKind();
-    let colRadius = 2.0;
+    let colRadius = 1.95;
+    let halfLength = 1.3;
     let baseSpeed = 9.5 + Math.random() * 10;
 
     if (kind === 'bus') {
-      colRadius = 3.4;
+      colRadius = 1.45;
+      halfLength = 3.6;
       baseSpeed = 7.5 + Math.random() * 4.5;
       const isCrimson = Math.random() > 0.45;
       const body = new THREE.Mesh(this.busBodyGeo, this.getCachedMat(0xf2f2ee, 0.42, 0.2));
@@ -249,7 +382,8 @@ export class LivingCitySystem {
       this.addFourWheels(g, 1.18, 2.95, 0.46, true);
       g.add(body, band, stripe, dest, hl, tl);
     } else if (kind === 'van') {
-      colRadius = 2.3;
+      colRadius = 1.25;
+      halfLength = 1.75;
       baseSpeed = 8.5 + Math.random() * 7;
       const color = VAN_COLORS[Math.floor(Math.random() * VAN_COLORS.length)];
       const paint = this.getCachedMat(color, 0.38, 0.35);
@@ -268,7 +402,8 @@ export class LivingCitySystem {
       this.addFourWheels(g, 0.96, 1.56, 0.35);
       g.add(cargo, cab, wind, hl, tl);
     } else if (kind === 'suv') {
-      colRadius = 2.15;
+      colRadius = 1.2;
+      halfLength = 1.5;
       baseSpeed = 9.5 + Math.random() * 9.5;
       const color = SUV_COLORS[Math.floor(Math.random() * SUV_COLORS.length)];
       const paint = this.getCachedMat(color, 0.3, 0.62);
@@ -290,6 +425,8 @@ export class LivingCitySystem {
       this.addFourWheels(g, 0.96, 1.48, 0.35);
       g.add(body, cab, roof, bumperF, bumperR, hl, tl);
     } else if (kind === 'taxi') {
+      colRadius = 1.1;
+      halfLength = 1.35;
       const paint = this.getCachedMat(0xe5a000, 0.28, 0.45);
       const body = new THREE.Mesh(this.sedanBodyGeo, paint);
       body.position.y = 0.6;
@@ -309,6 +446,8 @@ export class LivingCitySystem {
       this.addFourWheels(g, 0.92, 1.38, 0.35);
       g.add(body, cab, roof, sign, stripe, hl, tl);
     } else if (kind === 'police') {
+      colRadius = 1.12;
+      halfLength = 1.38;
       baseSpeed = 12 + Math.random() * 10;
       const darkPaint = this.getCachedMat(0x171a20, 0.26, 0.68);
       const whitePaint = this.getCachedMat(0xf2f2ee, 0.3, 0.4);
@@ -321,7 +460,6 @@ export class LivingCitySystem {
       cab.position.set(0, 1.1, -0.2);
       const roof = new THREE.Mesh(this.sedanRoofGeo, whitePaint);
       roof.position.set(0, 1.36, -0.2);
-      // Flashing red / blue roof lightbar
       const barBase = new THREE.Mesh(this.policeBarBaseGeo, this.trimMat);
       barBase.position.set(0, 1.43, -0.15);
       const lightR = new THREE.Mesh(this.policeLightGeo, this.policeRedMat);
@@ -335,7 +473,8 @@ export class LivingCitySystem {
       this.addFourWheels(g, 0.92, 1.38, 0.35);
       g.add(body, doorBand, cab, roof, barBase, lightR, lightB, hl, tl);
     } else {
-      // Modern Sedan
+      colRadius = 1.1;
+      halfLength = 1.35;
       const color = SEDAN_COLORS[Math.floor(Math.random() * SEDAN_COLORS.length)];
       const paint = this.getCachedMat(color, 0.28, 0.68);
       const body = new THREE.Mesh(this.sedanBodyGeo, paint);
@@ -367,6 +506,7 @@ export class LivingCitySystem {
       group: g,
       kind,
       colRadius,
+      halfLength,
       a,
       b,
       t: Math.random(),
@@ -381,8 +521,23 @@ export class LivingCitySystem {
 
   private spawnNpc(fx: number, fz: number): void {
     const g = new THREE.Group();
-    const shirtHex = NPC_SHIRTS[Math.floor(Math.random() * NPC_SHIRTS.length)];
-    const pantHex = NPC_PANTS[Math.floor(Math.random() * NPC_PANTS.length)];
+    const identity = this.pickNpcRole();
+
+    let shirtHex = NPC_SHIRTS[Math.floor(Math.random() * NPC_SHIRTS.length)];
+    let pantHex = NPC_PANTS[Math.floor(Math.random() * NPC_PANTS.length)];
+    if (identity.role === 'police') {
+      shirtHex = 0x16294a;
+      pantHex = 0x101829;
+    } else if (identity.role === 'shopkeeper') {
+      shirtHex = 0x7a3e28;
+    } else if (identity.role === 'mechanic') {
+      shirtHex = 0x2f4358;
+      pantHex = 0x1f252e;
+    } else if (identity.role === 'informant') {
+      shirtHex = 0x15181e;
+      pantHex = 0x0f1115;
+    }
+
     const skinHex = NPC_SKINS[Math.floor(Math.random() * NPC_SKINS.length)];
     const hairHex = NPC_HAIR[Math.floor(Math.random() * NPC_HAIR.length)];
 
@@ -404,11 +559,48 @@ export class LivingCitySystem {
     const neck = new THREE.Mesh(this.npcNeckGeo, skinMat);
     neck.position.y = 1.35;
 
+    // Articulated headGroup for smooth look-at, nods & talking lip-sync
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 1.49, 0);
+
     const head = new THREE.Mesh(this.npcHeadGeo, skinMat);
-    head.position.y = 1.49;
     head.castShadow = true;
     const hair = new THREE.Mesh(this.npcHairGeo, hairMat);
-    hair.position.set(0, 1.51, -0.01);
+    hair.position.set(0, 0.02, -0.01);
+
+    const eyeL = new THREE.Mesh(this.npcEyeGeo, this.eyeMat);
+    eyeL.position.set(-0.044, 0.018, 0.112);
+    const eyeR = new THREE.Mesh(this.npcEyeGeo, this.eyeMat);
+    eyeR.position.set(0.044, 0.018, 0.112);
+
+    const jawMesh = new THREE.Mesh(this.npcJawGeo, this.mouthMat);
+    jawMesh.position.set(0, -0.048, 0.114);
+    jawMesh.scale.set(0.9, 0.45, 1);
+
+    headGroup.add(head, hair, eyeL, eyeR, jawMesh);
+
+    // Role-specific silhouette accessories
+    if (identity.role === 'police') {
+      const capMat = this.getCachedMat(0x101c34, 0.7, 0.1);
+      const cap = new THREE.Mesh(this.npcCapGeo, capMat);
+      cap.position.set(0, 0.095, 0);
+      const brim = new THREE.Mesh(this.npcBrimGeo, this.trimMat);
+      brim.position.set(0, 0.068, 0.095);
+      headGroup.add(cap, brim);
+      const badge = new THREE.Mesh(this.npcBadgeGeo, this.badgeMat);
+      badge.position.set(0.09, 1.15, 0.125);
+      g.add(badge);
+    } else if (identity.role === 'mechanic') {
+      const cap = new THREE.Mesh(this.npcCapGeo, this.getCachedMat(0x991b1b, 0.8, 0));
+      cap.position.set(0, 0.095, 0);
+      const brim = new THREE.Mesh(this.npcBrimGeo, this.getCachedMat(0x7f1d1d, 0.8, 0));
+      brim.position.set(0, 0.065, 0.09);
+      headGroup.add(cap, brim);
+    } else if (identity.role === 'shopkeeper') {
+      const apron = new THREE.Mesh(this.npcApronGeo, this.getCachedMat(0xd6d3c7, 0.88, 0));
+      apron.position.set(0, 0.92, 0.115);
+      g.add(apron);
+    }
 
     const shoeMat = this.getCachedMat(0x1b1f26, 0.78, 0);
     const legL = new THREE.Mesh(this.npcLegGeo, legMat);
@@ -435,10 +627,9 @@ export class LivingCitySystem {
     handR.position.set(0, -0.51, 0);
     armR.add(handR);
 
-    g.add(torso, shoulders, neck, head, hair, legL, legR, armL, armR);
+    g.add(torso, shoulders, neck, headGroup, legL, legR, armL, armR);
 
-    // Optional casual backpack for ~35% of pedestrians
-    if (Math.random() < 0.35) {
+    if (identity.role === 'citizen' && Math.random() < 0.32) {
       const pack = new THREE.Mesh(
         this.npcPackGeo,
         this.getCachedMat(Math.random() > 0.5 ? 0x1e232a : 0x5d4a3a, 0.86, 0)
@@ -447,8 +638,7 @@ export class LivingCitySystem {
       g.add(pack);
     }
 
-    // Natural adult height matching the Meshy player character (~1.75–1.90m)
-    const scale = 1.06 + Math.random() * 0.12;
+    const scale = 1.05 + Math.random() * 0.12;
     g.scale.setScalar(scale);
 
     this.group.add(g);
@@ -456,8 +646,12 @@ export class LivingCitySystem {
     const a = this.pickNearbyNode(fx, fz, 260);
     const nodeA = this.roads.nodes[a];
     const b = nodeA.neighbors[Math.floor(Math.random() * nodeA.neighbors.length)] ?? a;
+    const id = `npc_${++this.npcSeq}`;
     this.npcs.push({
+      id,
       group: g,
+      headGroup,
+      jawMesh,
       legL,
       legR,
       armL,
@@ -466,21 +660,34 @@ export class LivingCitySystem {
       b,
       t: Math.random(),
       side: Math.random() > 0.5 ? 1 : -1,
-      speed: 1.15 + Math.random() * 0.78,
+      speed: 1.15 + Math.random() * 0.72,
       anim: Math.random() * 10,
       x: nodeA.x,
+      y: roadDeckYAt(nodeA.x, nodeA.z) + ROAD_SURFACE_OFFSET + SIDEWALK_HEIGHT_ABOVE_ROAD,
       z: nodeA.z,
+      heading: 0,
       state: 'walk',
       stateTimer: 4 + Math.random() * 10,
-      name: NPC_NAMES[Math.floor(Math.random() * NPC_NAMES.length)],
+      name: identity.name,
+      role: identity.role,
+      voiceRole: identity.voiceRole,
+      talkEmotion: 'neutral',
+      talkLevel: 0,
+      avoidX: 0,
+      avoidZ: 0,
     });
   }
 
-  public update(dt: number, focusX: number, focusZ: number, nightFactor: number): number {
+  public update(
+    dt: number,
+    focusX: number,
+    focusZ: number,
+    nightFactor: number,
+    world?: WorldManager
+  ): number {
     this.frameTick++;
     this.sirenClock += dt;
 
-    // Alternating red/blue police lightbar strobe
     const strobe = Math.floor(this.sirenClock * 6.5) % 2 === 0;
     this.policeRedMat.color.setHex(strobe ? 0xff1e2d : 0x3b0c10);
     this.policeBlueMat.color.setHex(strobe ? 0x0c2142 : 0x2280ff);
@@ -491,11 +698,11 @@ export class LivingCitySystem {
       this.headMat.color.setHex(isNightHead ? 0xfff6d1 : 0xc5ccd6);
     }
 
-    // Traffic light cycle (~9s green, ~2s yellow per axis)
     this.trafficLightTimer += dt;
     const cycle = this.trafficLightTimer % 22;
     this.trafficPhase = cycle < 9 ? 0 : cycle < 11 ? 1 : cycle < 20 ? 2 : 3;
 
+    // 1. Update traffic vehicles aligned cleanly to road surface top
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
       const na = this.roads.nodes[c.a];
@@ -503,8 +710,6 @@ export class LivingCitySystem {
       if (!na || !nb) continue;
 
       const distToFocus = Math.hypot(c.x - focusX, c.z - focusZ);
-
-      // Recycle cars that drift too far from player
       if (distToFocus > 780) {
         c.a = this.pickNearbyNode(focusX, focusZ, 520);
         const newA = this.roads.nodes[c.a];
@@ -540,10 +745,17 @@ export class LivingCitySystem {
           const odx = o.x - c.x;
           const odz = o.z - c.z;
           const dist = Math.hypot(odx, odz);
-          const safeGap = c.kind === 'bus' || o.kind === 'bus' ? 17 : 13;
+          const safeGap = c.kind === 'bus' || o.kind === 'bus' ? 18 : 13.5;
           if (dist < safeGap && (odx * fx + odz * fz) / (dist || 1) > 0.72) {
-            targetSpeed = Math.min(targetSpeed, o.speed * 0.58);
+            targetSpeed = Math.min(targetSpeed, o.speed * 0.55);
           }
+        }
+        // Yield politely if player or NPC stands directly ahead
+        const pdx = focusX - c.x;
+        const pdz = focusZ - c.z;
+        const pDist = Math.hypot(pdx, pdz);
+        if (pDist < 11 && (pdx * fx + pdz * fz) / (pDist || 1) > 0.8) {
+          targetSpeed = Math.min(targetSpeed, Math.max(0, (pDist - 4.5) * 1.4));
         }
       }
 
@@ -561,59 +773,71 @@ export class LivingCitySystem {
 
       const fx = dx / segLen;
       const fz = dz / segLen;
-      const laneOff = c.kind === 'bus' ? 3.4 : 3.1;
+      const laneOff = c.kind === 'bus' ? 3.3 : 3.0;
       const perpX = -fz * laneOff;
       const perpZ = fx * laneOff;
       c.x = na.x + dx * c.t + perpX;
       c.z = na.z + dz * c.t + perpZ;
-      const y = roadDeckYAt(c.x, c.z) + 0.08;
-      c.heading = Math.atan2(dx, dz);
+      const y = roadDeckYAt(c.x, c.z) + ROAD_SURFACE_OFFSET;
+      const targetHeading = Math.atan2(dx, dz);
+      c.heading = dampAngle(c.heading, targetHeading, 9.5, stepDt);
 
       c.group.position.set(c.x, y, c.z);
       c.group.rotation.y = c.heading;
     }
 
-    // Update varied articulated pedestrians (swinging arms & legs)
+    // 2. Update pedestrians with accurate sidewalk placement, separation, wall collisions & talk animations
     for (let i = 0; i < this.npcs.length; i++) {
       const p = this.npcs[i];
       const na = this.roads.nodes[p.a];
       const nb = this.roads.nodes[p.b];
       if (!na || !nb) continue;
 
+      const isDialogueNpc = p.id === this.activeDialogueNpcId;
       const dx = nb.x - na.x;
       const dz = nb.z - na.z;
       const segLen = Math.hypot(dx, dz) || 1;
-      const px = na.x + dx * p.t;
-      const pz = na.z + dz * p.t;
-      const dist = Math.hypot(px - focusX, pz - focusZ);
+      const dist = Math.hypot(p.x - focusX, p.z - focusZ);
 
-      if (dist > 360) {
+      // Never recycle the NPC actively engaged in dialogue with the player!
+      if (!isDialogueNpc && dist > 360) {
         p.a = this.pickNearbyNode(focusX, focusZ, 240);
         const newA = this.roads.nodes[p.a];
         p.b = newA.neighbors[Math.floor(Math.random() * newA.neighbors.length)] ?? p.a;
         p.t = Math.random();
+        p.avoidX = 0;
+        p.avoidZ = 0;
         continue;
       }
-      if (dist > 140 && (i + this.frameTick) % 2 !== 0) {
+      if (!isDialogueNpc && dist > 140 && (i + this.frameTick) % 2 !== 0) {
         continue;
       }
 
-      const stepDt = dist > 140 ? dt * 2 : dt;
+      const stepDt = !isDialogueNpc && dist > 140 ? dt * 2 : dt;
 
-      // Lightweight NPC state machine: walk -> occasional pause -> react/yield to close player
-      p.stateTimer -= stepDt;
-      if (dist < 4.5 && p.state !== 'react') {
-        p.state = 'react';
-        p.stateTimer = 2.0;
-      } else if (p.state === 'react' && dist > 6.5) {
-        p.state = 'walk';
-        p.stateTimer = 5 + Math.random() * 8;
-      } else if (p.state === 'walk' && p.stateTimer <= 0 && Math.random() < 0.25) {
-        p.state = 'pause';
-        p.stateTimer = 2.0 + Math.random() * 2.5;
-      } else if (p.state === 'pause' && p.stateTimer <= 0) {
-        p.state = 'walk';
-        p.stateTimer = 6 + Math.random() * 10;
+      if (isDialogueNpc) {
+        p.state = 'talk';
+        p.talkEmotion = this.activeNpcEmotion;
+        p.talkLevel = this.activeNpcSpeaking ? this.activeNpcLipLevel : 0;
+      } else {
+        p.talkLevel = 0;
+        p.stateTimer -= stepDt;
+        if (dist < 4.5 && p.state !== 'react') {
+          p.state = 'react';
+          p.stateTimer = 2.0;
+        } else if (p.state === 'react' && dist > 6.5) {
+          p.state = 'walk';
+          p.stateTimer = 5 + Math.random() * 8;
+        } else if (p.state === 'talk') {
+          p.state = 'walk';
+          p.stateTimer = 4 + Math.random() * 6;
+        } else if (p.state === 'walk' && p.stateTimer <= 0 && Math.random() < 0.25) {
+          p.state = 'pause';
+          p.stateTimer = 2.0 + Math.random() * 2.5;
+        } else if (p.state === 'pause' && p.stateTimer <= 0) {
+          p.state = 'walk';
+          p.stateTimer = 6 + Math.random() * 10;
+        }
       }
 
       if (p.state === 'walk') {
@@ -628,14 +852,47 @@ export class LivingCitySystem {
         }
       }
 
+      // Exact sidewalk center offset derived from actual road segment width
       const fx = dx / segLen;
       const fz = dz / segLen;
-      const sidewalkOff = 8.4 * p.side;
-      const wx = na.x + dx * p.t - fz * sidewalkOff;
-      const wz = na.z + dz * p.t + fx * sidewalkOff;
-      const wy = roadDeckYAt(wx, wz) + 0.08;
-      p.x = wx;
-      p.z = wz;
+      const segW = this.findSegmentWidth(p.a, p.b);
+      const sidewalkOff = (segW * 0.5 + 1.85) * p.side;
+      let targetX = na.x + dx * p.t - fz * sidewalkOff;
+      let targetZ = na.z + dz * p.t + fx * sidewalkOff;
+
+      // Soft NPC-vs-NPC social separation (prevents clumping/overlapping)
+      let sepX = 0;
+      let sepZ = 0;
+      if (dist < 90 && !isDialogueNpc) {
+        for (let j = 0; j < this.npcs.length; j++) {
+          if (i === j) continue;
+          const o = this.npcs[j];
+          const ox = p.x - o.x;
+          const oz = p.z - o.z;
+          const od = Math.hypot(ox, oz);
+          if (od > 0.001 && od < 1.35) {
+            const push = (1.35 - od) * 0.65;
+            sepX += (ox / od) * push;
+            sepZ += (oz / od) * push;
+          }
+        }
+      }
+      p.avoidX = THREE.MathUtils.damp(p.avoidX, sepX, 6, stepDt);
+      p.avoidZ = THREE.MathUtils.damp(p.avoidZ, sepZ, 6, stepDt);
+
+      targetX += p.avoidX;
+      targetZ += p.avoidZ;
+
+      const wy = roadDeckYAt(targetX, targetZ) + ROAD_SURFACE_OFFSET + SIDEWALK_HEIGHT_ABOVE_ROAD;
+      if (world && !isDialogueNpc) {
+        const col = world.resolveCollisions(targetX, targetZ, 0.48, wy);
+        targetX = col.x;
+        targetZ = col.z;
+      }
+
+      p.x = isDialogueNpc ? p.x : THREE.MathUtils.damp(p.x, targetX, 12, stepDt);
+      p.z = isDialogueNpc ? p.z : THREE.MathUtils.damp(p.z, targetZ, 12, stepDt);
+      p.y = wy;
 
       if (p.state === 'walk') {
         p.anim += stepDt * (4.6 + p.speed * 1.9);
@@ -644,32 +901,89 @@ export class LivingCitySystem {
         p.legR.rotation.x = -swing;
         p.armL.rotation.x = -swing * 0.72;
         p.armR.rotation.x = swing * 0.72;
-        p.group.rotation.y = Math.atan2(dx, dz);
+        p.headGroup.rotation.x = THREE.MathUtils.damp(p.headGroup.rotation.x, 0, 8, stepDt);
+        p.headGroup.rotation.y = THREE.MathUtils.damp(p.headGroup.rotation.y, 0, 8, stepDt);
+        p.jawMesh.scale.y = THREE.MathUtils.damp(p.jawMesh.scale.y, 0.42, 16, stepDt);
+        p.heading = dampAngle(p.heading, Math.atan2(dx, dz), 9.0, stepDt);
+      } else if (p.state === 'talk') {
+        p.anim += stepDt * 4.2;
+        const lvl = p.talkLevel;
+        const emoAmp = p.talkEmotion === 'angry' || p.talkEmotion === 'excited' ? 1.45 : p.talkEmotion === 'sad' ? 0.5 : 1.0;
+        p.legL.rotation.x = THREE.MathUtils.damp(p.legL.rotation.x, 0, 10, stepDt);
+        p.legR.rotation.x = THREE.MathUtils.damp(p.legR.rotation.x, 0, 10, stepDt);
+        if (lvl > 0.04) {
+          p.armR.rotation.x = THREE.MathUtils.damp(
+            p.armR.rotation.x,
+            -0.52 - Math.sin(p.anim * 1.4) * 0.25 * lvl * emoAmp,
+            10,
+            stepDt
+          );
+          p.armL.rotation.x = THREE.MathUtils.damp(
+            p.armL.rotation.x,
+            -0.3 - Math.cos(p.anim * 1.1) * 0.18 * lvl * emoAmp,
+            10,
+            stepDt
+          );
+          p.headGroup.rotation.x = THREE.MathUtils.damp(
+            p.headGroup.rotation.x,
+            Math.sin(p.anim * 1.7) * 0.08 * lvl * emoAmp,
+            10,
+            stepDt
+          );
+          p.headGroup.rotation.y = THREE.MathUtils.damp(
+            p.headGroup.rotation.y,
+            Math.sin(p.anim * 0.85) * 0.07,
+            8,
+            stepDt
+          );
+          p.jawMesh.scale.y = 0.45 + lvl * 1.85;
+        } else {
+          // Attentive listening nod
+          p.armR.rotation.x = THREE.MathUtils.damp(p.armR.rotation.x, -0.06, 8, stepDt);
+          p.armL.rotation.x = THREE.MathUtils.damp(p.armL.rotation.x, 0.04, 8, stepDt);
+          p.headGroup.rotation.x = THREE.MathUtils.damp(p.headGroup.rotation.x, Math.sin(p.anim * 0.5) * 0.045, 6, stepDt);
+          p.jawMesh.scale.y = THREE.MathUtils.damp(p.jawMesh.scale.y, 0.4, 16, stepDt);
+        }
+        p.heading = dampAngle(p.heading, Math.atan2(focusX - p.x, focusZ - p.z), 8.5, stepDt);
       } else {
-        // Gentle idle stance facing player when reacting
-        p.legL.rotation.x *= 0.85;
-        p.legR.rotation.x *= 0.85;
-        p.armL.rotation.x *= 0.85;
-        p.armR.rotation.x *= 0.85;
+        p.anim += stepDt * 1.8;
+        p.legL.rotation.x = THREE.MathUtils.damp(p.legL.rotation.x, 0, 10, stepDt);
+        p.legR.rotation.x = THREE.MathUtils.damp(p.legR.rotation.x, 0, 10, stepDt);
+        p.armL.rotation.x = THREE.MathUtils.damp(p.armL.rotation.x, Math.sin(p.anim) * 0.03, 10, stepDt);
+        p.armR.rotation.x = THREE.MathUtils.damp(p.armR.rotation.x, -Math.sin(p.anim) * 0.03, 10, stepDt);
+        p.jawMesh.scale.y = THREE.MathUtils.damp(p.jawMesh.scale.y, 0.4, 16, stepDt);
         if (p.state === 'react') {
-          p.group.rotation.y = Math.atan2(focusX - wx, focusZ - wz);
+          p.heading = dampAngle(p.heading, Math.atan2(focusX - p.x, focusZ - p.z), 7.5, stepDt);
+        } else {
+          p.headGroup.rotation.y = THREE.MathUtils.damp(p.headGroup.rotation.y, Math.sin(p.anim * 0.65) * 0.25, 4, stepDt);
         }
       }
-      p.group.position.set(wx, wy, wz);
+
+      p.group.rotation.y = p.heading;
+      p.group.position.set(p.x, p.y, p.z);
     }
 
     return this.trafficPhase;
   }
 
-  public getNearbyNpc(px: number, pz: number, radius = 3.8): { name: string; x: number; z: number } | null {
-    let best: { name: string; x: number; z: number } | null = null;
+  public getNearbyNpc(px: number, pz: number, radius = 4.2): NpcInfo | null {
+    let best: NpcInfo | null = null;
     let bestD = radius;
     for (let i = 0; i < this.npcs.length; i++) {
       const p = this.npcs[i];
       const d = Math.hypot(p.x - px, p.z - pz);
       if (d < bestD) {
         bestD = d;
-        best = { name: p.name, x: p.x, z: p.z };
+        best = {
+          id: p.id,
+          name: p.name,
+          role: p.role,
+          voiceRole: p.voiceRole,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          heading: p.heading,
+        };
       }
     }
     return best;
@@ -685,23 +999,48 @@ export class LivingCitySystem {
     return false;
   }
 
+  private resolveDualSphereCar(
+    vx: number,
+    vz: number,
+    radius: number,
+    c: TrafficCar
+  ): { hit: boolean; pushX: number; pushZ: number } {
+    const sinH = Math.sin(c.heading);
+    const cosH = Math.cos(c.heading);
+    let hit = false;
+    let pushX = 0;
+    let pushZ = 0;
+    // Check front and rear spheres so long buses/vans don't clip at bumpers
+    for (const s of [-c.halfLength * 0.68, c.halfLength * 0.68]) {
+      const sx = c.x + sinH * s;
+      const sz = c.z + cosH * s;
+      const dx = vx - sx;
+      const dz = vz - sz;
+      const minDist = radius + c.colRadius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = minDist - dist;
+        hit = true;
+        pushX += (dx / dist) * push;
+        pushZ += (dz / dist) * push;
+      }
+    }
+    return { hit, pushX, pushZ };
+  }
+
   public checkVehicleCollision(vx: number, vz: number, radius: number): { hit: boolean; pushX: number; pushZ: number } {
     let hit = false;
     let pushX = 0;
     let pushZ = 0;
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
-      const dx = vx - c.x;
-      const dz = vz - c.z;
-      const minDist = radius + c.colRadius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist && distSq > 0.0001) {
-        const dist = Math.sqrt(distSq);
-        const push = minDist - dist;
+      const res = this.resolveDualSphereCar(vx + pushX, vz + pushZ, radius, c);
+      if (res.hit) {
         c.speed *= 0.2;
         hit = true;
-        pushX += (dx / dist) * push;
-        pushZ += (dz / dist) * push;
+        pushX += res.pushX;
+        pushZ += res.pushZ;
       }
     }
     return { hit, pushX, pushZ };
@@ -713,17 +1052,12 @@ export class LivingCitySystem {
     let pushZ = 0;
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
-      const dx = px - c.x;
-      const dz = pz - c.z;
-      const minDist = radius + c.colRadius * 0.92;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist && distSq > 0.0001) {
-        const dist = Math.sqrt(distSq);
-        const push = minDist - dist;
+      const res = this.resolveDualSphereCar(px + pushX, pz + pushZ, radius, c);
+      if (res.hit) {
         hit = true;
-        pushX += (dx / dist) * push;
-        pushZ += (dz / dist) * push;
-        c.speed *= 0.85;
+        pushX += res.pushX;
+        pushZ += res.pushZ;
+        c.speed *= 0.72;
       }
     }
     for (let i = 0; i < this.npcs.length; i++) {
@@ -768,6 +1102,12 @@ export class LivingCitySystem {
     this.npcNeckGeo.dispose();
     this.npcHeadGeo.dispose();
     this.npcHairGeo.dispose();
+    this.npcEyeGeo.dispose();
+    this.npcJawGeo.dispose();
+    this.npcCapGeo.dispose();
+    this.npcBrimGeo.dispose();
+    this.npcBadgeGeo.dispose();
+    this.npcApronGeo.dispose();
     this.npcLegGeo.dispose();
     this.npcShoeGeo.dispose();
     this.npcArmGeo.dispose();
@@ -795,6 +1135,9 @@ export class LivingCitySystem {
     this.trimMat.dispose();
     this.tireMat.dispose();
     this.rimMat.dispose();
+    this.eyeMat.dispose();
+    this.mouthMat.dispose();
+    this.badgeMat.dispose();
     this.tailMat.dispose();
     this.policeRedMat.dispose();
     this.policeBlueMat.dispose();

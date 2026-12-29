@@ -36,6 +36,9 @@ export interface SaveDataV2 {
     ambienceVolume: number;
     autoTime: boolean;
     skipIntroAuto: boolean;
+    voiceEnabled: boolean;
+    subtitlesEnabled: boolean;
+    voiceVolume: number;
   };
 }
 
@@ -80,6 +83,9 @@ export function createDefaultSave(): SaveDataV2 {
       ambienceVolume: 0.65,
       autoTime: true,
       skipIntroAuto: false,
+      voiceEnabled: true,
+      subtitlesEnabled: true,
+      voiceVolume: 0.92,
     },
   };
 }
@@ -145,6 +151,9 @@ function parseAndValidateSave(
         ambienceVolume: clampFinite(parsed.settings?.ambienceVolume, 0, 1, 0.65),
         autoTime: parsed.settings?.autoTime !== false,
         skipIntroAuto: Boolean(parsed.settings?.skipIntroAuto),
+        voiceEnabled: parsed.settings?.voiceEnabled !== false,
+        subtitlesEnabled: parsed.settings?.subtitlesEnabled !== false,
+        voiceVolume: clampFinite(parsed.settings?.voiceVolume, 0, 1, 0.92),
       },
     };
 

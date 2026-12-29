@@ -9,7 +9,7 @@ import {
   VehicleSpec,
 } from '../types';
 import { groundHeightAt, roadDeckYAt } from '../world/terrain';
-import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
+import { ROAD_SURFACE_OFFSET, WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
 
 const plateTexCache = new Map<string, THREE.CanvasTexture>();
@@ -818,12 +818,12 @@ export class DrivableVehicle {
     this.x = clampToWorld(relax.x, 90);
     this.z = clampToWorld(relax.z, 90);
 
-    // Ground & bridge deck height follow (clamped cleanly above water/terrain floor)
+    // Ground & bridge deck height follow aligned to exact rendered road top (+ROAD_SURFACE_OFFSET)
     const rawTargetY = onRoad
-      ? roadDeckYAt(this.x, this.z) + 0.1
+      ? roadDeckYAt(this.x, this.z) + ROAD_SURFACE_OFFSET
       : Math.max(WATER_LEVEL + 0.2, groundHeightAt(this.x, this.z));
     const targetY = Number.isFinite(rawTargetY) ? rawTargetY : WATER_LEVEL + 0.3;
-    this.y = Math.max(targetY - 0.15, THREE.MathUtils.damp(this.y, targetY, 16, dt));
+    this.y = Math.max(targetY - 0.12, THREE.MathUtils.damp(this.y, targetY, 18, dt));
 
     const isDrifting =
       this.occupied &&

@@ -410,59 +410,69 @@ export function addCivicLandmarksToChunk(
     built.rotation.y = lm.rotY;
     group.add(built);
 
-    const rot90 = Math.abs(Math.sin(lm.rotY)) > 0.7;
-    const hw = rot90 ? lm.halfD : lm.halfW;
-    const hd = rot90 ? lm.halfW : lm.halfD;
-    // Skip solid collider for gas station canopy so players can drive straight through pumps;
-    // keep cafe collider tight around main indoor building so players can stroll onto the outdoor terrace!
-    if (lm.kind === 'cafe') {
-      const cosR = Math.cos(lm.rotY);
-      const sinR = Math.sin(lm.rotY);
-      const ox = -6 * sinR;
-      const oz = -6 * cosR;
-      const chW = rot90 ? 7.2 : 14.2;
-      const chD = rot90 ? 14.2 : 7.2;
+    const cosR = Math.cos(lm.rotY);
+    const sinR = Math.sin(lm.rotY);
+    const pushLocalOBB = (
+      lxOff: number,
+      lzOff: number,
+      w: number,
+      d: number,
+      hTop: number,
+      layer: 'building' | 'barrier' | 'prop' | 'solid' = 'building'
+    ) => {
+      const wx = lm.x + lxOff * cosR + lzOff * sinR;
+      const wz = lm.z - lxOff * sinR + lzOff * cosR;
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      const absC = Math.abs(cosR);
+      const absS = Math.abs(sinR);
       colliders.push({
-        minX: lm.x + ox - chW,
-        maxX: lm.x + ox + chW,
-        minZ: lm.z + oz - chD,
-        maxZ: lm.z + oz + chD,
-        maxY: wy + lm.height,
+        minX: wx - (absC * hw + absS * hd),
+        maxX: wx + (absC * hw + absS * hd),
+        minZ: wz - (absS * hw + absC * hd),
+        maxZ: wz + (absS * hw + absC * hd),
+        maxY: wy + hTop,
+        layer,
+        cx: wx,
+        cz: wz,
+        hw,
+        hd,
+        cosY: cosR,
+        sinY: sinR,
       });
+    };
+
+    if (lm.kind === 'cafe') {
+      // Main indoor building solid; outdoor seating terrace stays walkable
+      pushLocalOBB(0, -6, 28.4, 14.4, lm.height, 'building');
     } else if (lm.kind === 'construction') {
-      const cosR = Math.cos(lm.rotY);
-      const sinR = Math.sin(lm.rotY);
+      // Perimeter orange jersey safety barriers
       for (const side of [-21.5, 21.5]) {
         for (let bx = -26; bx <= 26; bx += 7) {
-          const wx = lm.x + bx * cosR + side * sinR;
-          const wz = lm.z - bx * sinR + side * cosR;
-          const bhw = rot90 ? 0.55 : 2.15;
-          const bhd = rot90 ? 2.15 : 0.55;
-          colliders.push({
-            minX: wx - bhw,
-            maxX: wx + bhw,
-            minZ: wz - bhd,
-            maxZ: wz + bhd,
-            maxY: wy + 1.5,
-          });
+          pushLocalOBB(bx, side, 4.3, 1.1, 1.5, 'barrier');
         }
       }
       // Core building tower inside construction yard
-      colliders.push({
-        minX: lm.x - hw * 0.65,
-        maxX: lm.x + hw * 0.65,
-        minZ: lm.z - hd * 0.55,
-        maxZ: lm.z + hd * 0.55,
-        maxY: wy + lm.height,
-      });
-    } else if (lm.kind !== 'gas') {
-      colliders.push({
-        minX: lm.x - hw,
-        maxX: lm.x + hw,
-        minZ: lm.z - hd,
-        maxZ: lm.z + hd,
-        maxY: wy + lm.height,
-      });
+      pushLocalOBB(0, 0, lm.halfW * 1.3, lm.halfD * 1.1, lm.height, 'building');
+    } else if (lm.kind === 'gas') {
+      // Rear 24/7 convenience store building (solid!)
+      pushLocalOBB(0, -10.5, 22, 8.5, 5.8, 'building');
+      // 4 Structural steel canopy columns (solid — drive-through lanes remain wide open!)
+      for (const px of [-9, 9]) {
+        pushLocalOBB(px, 0.2, 0.85, 0.85, 5.6, 'solid');
+        pushLocalOBB(px, 6.8, 0.85, 0.85, 5.6, 'solid');
+      }
+      // 4 Multi-part fuel pump islands (solid so vehicles cannot pass through pumps!)
+      for (const ix of [-5.2, 5.2]) {
+        for (const iz of [0.2, 6.8]) {
+          pushLocalOBB(ix, iz, 1.6, 3.6, 2.2, 'solid');
+        }
+      }
+      // Tall corner illuminated price pylon sign
+      pushLocalOBB(17.5, 11.5, 1.1, 1.1, 9.8, 'prop');
+    } else {
+      // Tight exact OBB matching rotated civic landmark footprint
+      pushLocalOBB(0, 0, lm.halfW * 2, lm.halfD * 2, lm.height, 'building');
     }
   }
 }
@@ -475,7 +485,10 @@ export function addHighwayGantrySign(
   lz: number,
   roadWidth: number,
   angle: number,
-  variant: number
+  variant: number,
+  colliders?: AABB2D[],
+  chunkCenterX = 0,
+  chunkCenterZ = 0
 ): void {
   const g = new THREE.Group();
   g.position.set(lx, wy, lz);
@@ -491,4 +504,22 @@ export function addHighwayGantrySign(
   addBox(g, signMat, 0, 5.7, 0.35, Math.min(13.5, roadWidth * 0.78), 3.1, 0.28, false);
   addBox(g, signMat, 0, 5.7, -0.35, Math.min(13.5, roadWidth * 0.78), 3.1, 0.28, false);
   group.add(g);
+
+  if (colliders) {
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    for (const side of [-1, 1]) {
+      const ox = side * span * 0.5;
+      const wx = chunkCenterX + lx + ox * cosA;
+      const wz = chunkCenterZ + lz - ox * sinA;
+      colliders.push({
+        minX: wx - 0.42,
+        maxX: wx + 0.42,
+        minZ: wz - 0.42,
+        maxZ: wz + 0.42,
+        maxY: wy + 7.6,
+        layer: 'solid',
+      });
+    }
+  }
 }

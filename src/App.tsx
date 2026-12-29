@@ -12,6 +12,7 @@ import { InteriorModal } from './components/InteriorModal';
 import { TouchControls } from './components/TouchControls';
 import { CinematicIntro } from './components/CinematicIntro';
 import { StoryOverlay } from './components/StoryOverlay';
+import { DialogueModal } from './components/DialogueModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { CityMapAtlas } from './game/world/mapRenderer';
 
@@ -99,6 +100,21 @@ const INITIAL_HUD: HudSnapshot = {
   radioStation: 0,
   radioVolume: 0.45,
   appearance: { ...DEFAULT_APPEARANCE },
+  voiceEnabled: true,
+  subtitlesEnabled: true,
+  voiceVolume: 0.92,
+  voiceState: {
+    status: 'idle',
+    speaker: '',
+    role: 'narrator',
+    emotion: 'neutral',
+    text: '',
+    channel: 'ambient',
+    source: 'text',
+    level: 0,
+    progress: 0,
+  },
+  dialogue: null,
 };
 
 export default function App() {
@@ -586,7 +602,7 @@ export default function App() {
           </div>
 
           {/* Contextual Interaction Prompt (Bottom Center) */}
-          {hud.prompt && !touchOverride && (
+          {hud.prompt && !touchOverride && !hud.dialogue?.active && (
             <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-20">
               <button
                 onClick={() => engineRef.current?.pressInteract()}
@@ -652,13 +668,26 @@ export default function App() {
             </div>
           )}
 
-          {/* Mobile / Tablet Touch Controls */}
-          {touchOverride && (
+          {/* Mobile / Tablet Touch Controls (hidden cleanly during NPC dialogue) */}
+          {touchOverride && !hud.dialogue?.active && (
             <TouchControls
               engine={engineRef.current}
               inVehicle={hud.inVehicle}
               hasPrompt={hud.prompt !== null}
               promptAction={hud.prompt?.action ?? null}
+            />
+          )}
+
+          {/* Smart Voiced GTA-Style NPC Dialogue Panel */}
+          {hud.dialogue?.active && (
+            <DialogueModal
+              dialogue={hud.dialogue}
+              voiceEnabled={hud.voiceEnabled}
+              muted={hud.muted}
+              subtitlesEnabled={hud.subtitlesEnabled}
+              onSelectChoice={(id) => engineRef.current?.selectDialogueChoice(id)}
+              onToggleVoice={() => engineRef.current?.setVoiceEnabled(!hud.voiceEnabled)}
+              onClose={() => engineRef.current?.closeDialogue('user')}
             />
           )}
         </>
@@ -696,6 +725,9 @@ export default function App() {
           onSetAutoTime={(en) => engineRef.current?.setAutoTime(en)}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onSetVolumes={(m, s, a) => engineRef.current?.setVolumes(m, s, a)}
+          onSetVoiceEnabled={(en) => engineRef.current?.setVoiceEnabled(en)}
+          onSetSubtitlesEnabled={(en) => engineRef.current?.setSubtitlesEnabled(en)}
+          onSetVoiceVolume={(v) => engineRef.current?.setVoiceVolume(v)}
           onManualSave={() => engineRef.current?.manualSave()}
           onTrimCache={() => engineRef.current?.trimMemoryCache()}
           onSetSkipIntroAuto={(skip) => engineRef.current?.setSkipIntroAuto(skip)}
@@ -777,10 +809,15 @@ export default function App() {
         />
       )}
 
-      {storyActive && hud.phase === 'playing' && (
+      {storyActive && hud.phase === 'playing' && !hud.dialogue?.active && (
         <StoryOverlay
           muted={hud.muted}
-          onSpeakBeat={(text, speaker) => engineRef.current?.speakStoryBeat(text, speaker)}
+          voiceEnabled={hud.voiceEnabled}
+          subtitlesEnabled={hud.subtitlesEnabled}
+          voiceState={hud.voiceState}
+          onSpeakBeat={(text, speaker, role, emotion, onDone) =>
+            engineRef.current?.speakStoryBeat(text, speaker, role, emotion, onDone)
+          }
           onStopVoice={() => engineRef.current?.stopVoiceover()}
           onFinish={() => setStoryActive(false)}
         />

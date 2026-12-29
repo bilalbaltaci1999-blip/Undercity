@@ -15,6 +15,9 @@ import {
   TimePreset,
   VEHICLE_SPECS,
   VehicleKind,
+  VoiceEmotion,
+  VoiceRole,
+  VoiceStateHud,
   WeatherMode,
   WorldPoint,
 } from './types';
@@ -25,12 +28,13 @@ import { WorldManager } from './world/worldManager';
 import { DISTRICTS, INTERACTABLE_POIS, getDistrictAt } from './world/districts';
 import { PlayerController } from './entities/player';
 import { DrivableVehicle } from './entities/vehicles';
-import { LivingCitySystem } from './entities/traffic';
+import { LivingCitySystem, NpcInfo } from './entities/traffic';
 import { AerialTrafficSystem } from './entities/aircraft';
 import { DriftEffectsSystem } from './systems/driftEffects';
 import { CrashEffectsSystem } from './systems/crashEffects';
 import { RuntimeGuard } from './systems/runtimeGuard';
 import { VoiceoverSystem } from './systems/voiceover';
+import { DialogueActionResult, DialogueSystem } from './systems/dialogueSystem';
 import { EconomySystem, PROPERTIES, SHOPS } from './systems/economy';
 import { MissionSystem } from './systems/missions';
 import { CrimePoliceSystem } from './systems/crimePolice';
@@ -47,6 +51,8 @@ const _introPos = new THREE.Vector3();
 const _introLook = new THREE.Vector3();
 const _blendFromPos = new THREE.Vector3();
 const _blendFromLook = new THREE.Vector3();
+const _dlgCamGoal = new THREE.Vector3();
+const _dlgCamTarget = new THREE.Vector3();
 const EMPTY_VEHICLES: HudSnapshot['nearbyVehicles'] = [];
 const EMPTY_DISTRICTS: DistrictId[] = [];
 const EMPTY_ROUTE: WorldPoint[] = [];
@@ -98,12 +104,30 @@ export class UndercityEngine {
   private readonly crashFx: CrashEffectsSystem;
   private readonly guard = new RuntimeGuard();
   private readonly voiceover = new VoiceoverSystem();
+  private readonly dialogue = new DialogueSystem();
   private readonly economy: EconomySystem;
   private readonly missions: MissionSystem;
   private readonly crimePolice: CrimePoliceSystem;
   private readonly worldEvents: WorldEventsSystem;
   private readonly saveData: SaveDataV2;
   private readonly vehicles: DrivableVehicle[] = [];
+  private voiceEnabled = true;
+  private subtitlesEnabled = true;
+  private voiceVolume = 0.92;
+  private voiceState: VoiceStateHud = {
+    status: 'idle',
+    speaker: '',
+    role: 'narrator',
+    emotion: 'neutral',
+    text: '',
+    channel: 'ambient',
+    source: 'text',
+    level: 0,
+    progress: 0,
+  };
+  private dialogueBlend = 0;
+  private dialogueNpcPos = { x: 0, y: 0, z: 0 };
+  private dialogueLastEmitAt = 0;
   private cameraShake = 0;
   private smokeTimer = 0;
   private hitstopTimer = 0;
@@ -288,8 +312,23 @@ export class UndercityEngine {
       this.saveData.settings.ambienceVolume
     );
     this.audio.setMuted(this.saveData.settings.muted);
-    this.voiceover.setVolume(this.saveData.settings.masterVolume);
+    this.voiceEnabled = this.saveData.settings.voiceEnabled;
+    this.subtitlesEnabled = this.saveData.settings.subtitlesEnabled;
+    this.voiceVolume = this.saveData.settings.voiceVolume;
+    this.voiceover.setEnabled(this.voiceEnabled);
+    this.voiceover.setVolume(this.voiceVolume * this.saveData.settings.masterVolume);
     this.voiceover.setMuted(this.saveData.settings.muted);
+    this.voiceover.setStateListener((state) => {
+      this.voiceState = state;
+      if (this.dialogue.isActive()) {
+        this.dialogue.syncVoiceState(state.status, state.source);
+      }
+      const nowMs = performance.now();
+      if (state.status !== 'speaking' || nowMs - this.dialogueLastEmitAt > 120) {
+        this.dialogueLastEmitAt = nowMs;
+        if (!this.disposed) this.emitHud();
+      }
+    });
     this.appearance = sanitizeAppearance(this.saveData.appearance);
     this.player.applyAppearance(this.appearance);
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -385,7 +424,7 @@ export class UndercityEngine {
       const envState = this.env.update(0.016, this.scene, this.timeOfDay, this.weather, this.player.x, this.player.y, this.player.z, 0);
       this.nightFactor = envState.nightFactor;
       this.mats.updateAtmosphere(envState.nightFactor, envState.wetness, 0);
-      const lightPhase = this.livingCity.update(0.016, this.player.x, this.player.z, this.nightFactor);
+      const lightPhase = this.livingCity.update(0.016, this.player.x, this.player.z, this.nightFactor, this.world);
       this.mats.updateTrafficLights(lightPhase);
       for (let i = 0; i < this.vehicles.length; i++) {
         this.vehicles[i].update(0.016, null, this.world, this.nightFactor, false);
@@ -484,6 +523,9 @@ export class UndercityEngine {
         ambienceVolume: vols.ambience,
         autoTime: this.autoTime,
         skipIntroAuto: this.skipIntroAuto,
+        voiceEnabled: this.voiceEnabled,
+        subtitlesEnabled: this.subtitlesEnabled,
+        voiceVolume: this.voiceVolume,
       },
     };
     const result = persistSaveData(payload);
@@ -529,12 +571,28 @@ export class UndercityEngine {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.renderer.domElement.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mouseup', this.onMouseUp);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
   }
+
+  private onWindowBlur = (): void => {
+    this.zeroInputs();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.zeroInputs();
+      this.voiceover.setPaused(true);
+    } else {
+      this.voiceover.setPaused(false);
+      this.lastTime = performance.now();
+    }
+  };
 
   private onContextLost = (e: Event): void => {
     e.preventDefault();
@@ -565,7 +623,7 @@ export class UndercityEngine {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) {
       return;
     }
-    if (!this.started || this.modalOpen) return;
+    if (!this.started || this.modalOpen || this.dialogue.isActive()) return;
     this.audio.unlock();
     switch (e.code) {
       case 'KeyW':
@@ -725,23 +783,15 @@ export class UndercityEngine {
   public exitToMenu(): void {
     if (this.disposed || this.phase === 'menu' || this.phase === 'loading') return;
     this.audio.playUiClick(false);
+    this.closeDialogue('cancelled');
+    this.voiceover.stop();
     if (this.activeVehicle) {
       this.activeVehicle.occupied = false;
       this.activeVehicle.speed = 0;
       this.activeVehicle = null;
       this.player.setVisible(true);
     }
-    this.input.forward = 0;
-    this.input.backward = 0;
-    this.input.left = 0;
-    this.input.right = 0;
-    this.input.jump = false;
-    this.input.sprint = false;
-    this.input.handbrake = false;
-    this.input.horn = false;
-    this.input.joyX = 0;
-    this.input.joyY = 0;
-    this.mouseDragging = false;
+    this.zeroInputs();
     this.started = false;
     this.phase = 'menu';
     this.renderer.toneMappingExposure = this.baseExposure;
@@ -858,24 +908,180 @@ export class UndercityEngine {
   public setVolumes(master: number, sfx: number, ambience: number): void {
     this.audio.unlock();
     this.audio.setVolumes(master, sfx, ambience);
-    this.voiceover.setVolume(master);
+    this.voiceover.setVolume(this.voiceVolume * master);
     this.saveNow();
     this.emitHud();
   }
 
-  public speakStoryBeat(text: string, speaker: string): void {
-    const pitch = speaker === 'Selin' ? 1.14 : speaker === 'Kerem' ? 0.98 : 0.92;
-    this.voiceover.speak(text, { pitch, rate: 0.96, interrupt: true });
+  public setVoiceEnabled(enabled: boolean): void {
+    this.voiceEnabled = enabled;
+    this.voiceover.setEnabled(enabled);
+    if (!enabled && this.dialogue.isActive()) {
+      this.dialogue.syncVoiceState('idle', 'text');
+    }
+    this.saveNow();
+    this.emitHud();
+  }
+
+  public setSubtitlesEnabled(enabled: boolean): void {
+    this.subtitlesEnabled = enabled;
+    this.saveNow();
+    this.emitHud();
+  }
+
+  public setVoiceVolume(volume: number): void {
+    this.audio.unlock();
+    this.voiceVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.92));
+    this.voiceover.setVolume(this.voiceVolume * this.audio.getVolumes().master);
+    this.saveNow();
+    this.emitHud();
+  }
+
+  public speakStoryBeat(
+    text: string,
+    speaker: string,
+    role?: VoiceRole,
+    emotion?: VoiceEmotion,
+    onDone?: () => void
+  ): void {
+    const resolvedRole: VoiceRole =
+      role ?? (speaker === 'Selin' ? 'selin' : speaker === 'Kerem' ? 'kerem' : 'narrator');
+    const resolvedEmotion: VoiceEmotion =
+      emotion ?? (speaker === 'Selin' || speaker === 'Kerem' ? 'serious' : 'calm');
+    this.voiceover.speak(text, {
+      speaker,
+      role: resolvedRole,
+      emotion: resolvedEmotion,
+      channel: 'story',
+      acoustic: 'street',
+      interrupt: true,
+      onEnd: () => {
+        if (onDone) onDone();
+      },
+    });
   }
 
   public stopVoiceover(): void {
     this.voiceover.stop();
   }
 
+  private applyDialogueEffects(effect: DialogueActionResult['effect']): void {
+    if (!effect) return;
+    if (effect.cashDelta) {
+      if (effect.cashDelta > 0) {
+        this.economy.grantReward(effect.cashDelta, 0, 'Diyalog Kazancı', `dlg-cash-${Date.now()}`);
+      } else {
+        this.economy.cash = Math.max(0, this.economy.cash + effect.cashDelta);
+      }
+    }
+    if (effect.repDelta) {
+      this.economy.reputation = Math.max(0, this.economy.reputation + effect.repDelta);
+    }
+    if (effect.wantedDelta) {
+      if (effect.wantedDelta < 0) {
+        this.crimePolice.wantedHeat = Math.max(0, this.crimePolice.wantedHeat + effect.wantedDelta);
+        if (this.crimePolice.wantedHeat <= 1) {
+          this.crimePolice.clearWanted();
+        } else {
+          this.crimePolice.wantedLevel = Math.max(1, Math.min(5, Math.ceil(this.crimePolice.wantedHeat / 100)));
+        }
+      } else {
+        this.crimePolice.reportCrime('evasion', 1, this.focusX(), this.focusZ(), true, false);
+      }
+    }
+    if (effect.gpsTarget) {
+      this.setGpsDestination(effect.gpsTarget.x, effect.gpsTarget.z, effect.gpsTarget.name);
+      this.pushNotification('GPS Güncellendi', effect.gpsTarget.name, 'info');
+    }
+  }
+
+  private handleDialogueAction(res: DialogueActionResult | null): void {
+    if (!res) return;
+    if (res.effect) this.applyDialogueEffects(res.effect);
+    if (res.endedReason) {
+      this.voiceover.stop(false);
+      this.player.setDialogueState(false, false, 'neutral', 0, 0, 0);
+      this.livingCity.setDialogueTarget(null, false, 'neutral', 0);
+      this.emitHud();
+      return;
+    }
+    if (res.speak) {
+      const seqAtStart = this.dialogue.getSessionSeq();
+      const speakerInfo = res.speak;
+      const npcId = this.dialogue.getActiveNpcId();
+      const npcPos = npcId ? this.livingCity.getNpcById(npcId) : null;
+      if (npcPos) {
+        this.dialogueNpcPos.x = npcPos.x;
+        this.dialogueNpcPos.y = npcPos.y;
+        this.dialogueNpcPos.z = npcPos.z;
+      }
+      this.voiceover.speak(speakerInfo.text, {
+        speaker: speakerInfo.speaker,
+        role: speakerInfo.role,
+        emotion: speakerInfo.emotion,
+        channel: 'dialogue',
+        acoustic: this.activeInterior ? 'indoor' : this.activeVehicle ? 'vehicle' : 'street',
+        worldPos: speakerInfo.isPlayer ? null : { x: this.dialogueNpcPos.x, z: this.dialogueNpcPos.z },
+        maxDistance: 24,
+        interrupt: true,
+        onEnd: (completed) => {
+          if (!completed) return;
+          if (!this.dialogue.isActive() || this.dialogue.getSessionSeq() !== seqAtStart) return;
+          const next = this.dialogue.markSpeechFinished();
+          this.handleDialogueAction(next);
+        },
+      });
+    }
+    this.emitHud();
+  }
+
+  public startNpcDialogue(npc: NpcInfo): void {
+    if (this.dialogue.isActive()) return;
+    this.audio.unlock();
+    this.zeroInputs();
+    this.audio.playUiClick(true);
+    this.dialogueNpcPos = { x: npc.x, y: npc.y, z: npc.z };
+    const distObj = getDistrictAt(this.focusX(), this.focusZ());
+    const activeMission = this.missions.getActiveHud(this.focusX(), this.focusZ());
+    const res = this.dialogue.startDialogue({
+      npcId: npc.id,
+      npcName: npc.name,
+      npcRole: npc.role,
+      npcVoiceRole: npc.voiceRole,
+      districtName: distObj.name,
+      timeOfDay: this.timeOfDay,
+      weather: this.weather,
+      wantedLevel: this.crimePolice.wantedLevel,
+      activeMissionTitle: activeMission?.title ?? null,
+      playerCash: this.economy.cash,
+      playerInVehicle: this.activeVehicle !== null,
+    });
+    if (res) {
+      this.handleDialogueAction(res);
+    }
+  }
+
+  public selectDialogueChoice(choiceId: string): void {
+    if (!this.dialogue.isActive()) return;
+    this.audio.unlock();
+    this.audio.playUiClick(true);
+    const res = this.dialogue.selectChoice(choiceId);
+    this.handleDialogueAction(res);
+  }
+
+  public closeDialogue(reason: 'user' | 'distance' | 'complete' | 'cancelled' = 'user'): void {
+    if (!this.dialogue.isActive()) return;
+    const res = this.dialogue.endDialogue(reason);
+    this.handleDialogueAction(res);
+  }
+
   public setModalOpen(open: boolean): void {
     this.modalOpen = open;
     if (open) {
       this.zeroInputs();
+      if (this.dialogue.isActive()) {
+        this.closeDialogue('cancelled');
+      }
     }
   }
 
@@ -990,7 +1196,14 @@ export class UndercityEngine {
     this.setGpsDestination(res.firstStep.x, res.firstStep.z, res.mission.title);
     this.world.setMissionMarker(res.firstStep.x, res.firstStep.z);
     this.pushNotification(`Görev: ${res.mission.title}`, res.firstStep.label, 'info');
-    this.voiceover.speak(`Yeni görev başladı: ${res.mission.title}`, { key: 'mission_start', cooldownMs: 5000 });
+    this.voiceover.speak(`Yeni görev başladı: ${res.mission.title}`, {
+      key: 'mission_start',
+      cooldownMs: 5000,
+      role: 'kerem',
+      emotion: 'serious',
+      channel: 'mission',
+      acoustic: this.activeVehicle ? 'vehicle' : 'street',
+    });
     this.emitHud();
     return { ok: true, message: res.message };
   }
@@ -1396,19 +1609,10 @@ export class UndercityEngine {
       return;
     }
 
-    // 5. Friendly nearby sidewalk NPC tip
-    const npc = this.livingCity.getNearbyNpc(fx, fz, 4.2);
+    // 5. Smart voiced sidewalk NPC dialogue
+    const npc = this.livingCity.getNearbyNpc(fx, fz, 4.4);
     if (npc) {
-      const tips = [
-        'Telefonundan (P) görevlere göz atabilir ve GPS rotası çizebilirsin.',
-        'Kendi evini satın alırsan polis takibinden güvenli şekilde kurtulursun.',
-        'Marketten ilk yardım kiti, ekipman dükkanından sinyal bozucu alabilirsin.',
-        'Şehirdeki turuncu ışık sütunları rastgele etkinlikleri işaret ediyor.',
-      ];
-      const tip = tips[Math.abs(Math.round(npc.x + npc.z)) % tips.length];
-      this.audio.playUiClick(false);
-      this.pushNotification(npc.name, tip, 'info');
-      this.emitHud();
+      this.startNpcDialogue(npc);
     }
   }
 
@@ -1547,7 +1751,53 @@ export class UndercityEngine {
       this.timeOfDay = (this.timeOfDay + dt * 0.065) % 24;
     }
 
-    const controlsUnlocked = this.started && this.phase === 'playing' && !this.modalOpen && !this.activeInterior;
+    const dialogueOpen = this.dialogue.isActive();
+    const controlsUnlocked =
+      this.started && this.phase === 'playing' && !this.modalOpen && !this.activeInterior && !dialogueOpen;
+    if (dialogueOpen) {
+      const npcId = this.dialogue.getActiveNpcId();
+      const liveNpc = npcId ? this.livingCity.getNpcById(npcId) : null;
+      if (
+        !liveNpc ||
+        this.activeVehicle ||
+        this.activeInterior ||
+        Math.hypot(liveNpc.x - this.player.x, liveNpc.z - this.player.z) > 8.5
+      ) {
+        this.closeDialogue('distance');
+      } else {
+        this.dialogueNpcPos.x = liveNpc.x;
+        this.dialogueNpcPos.y = liveNpc.y;
+        this.dialogueNpcPos.z = liveNpc.z;
+        const dHud = this.dialogue.getHudState();
+        const lip = this.voiceover.getLipLevel();
+        const isSpeaking = this.voiceState.status === 'speaking';
+        const playerTalking = Boolean(dHud && dHud.speakerIsPlayer && dHud.phase === 'player_speaking' && isSpeaking);
+        const npcTalking = Boolean(
+          dHud &&
+            !dHud.speakerIsPlayer &&
+            (dHud.phase === 'npc_speaking' || dHud.phase === 'ending') &&
+            isSpeaking
+        );
+        this.player.setDialogueState(
+          true,
+          playerTalking,
+          dHud?.emotion ?? 'neutral',
+          playerTalking ? lip : 0,
+          liveNpc.x,
+          liveNpc.z
+        );
+        this.livingCity.setDialogueTarget(
+          liveNpc.id,
+          npcTalking,
+          dHud?.emotion ?? 'neutral',
+          npcTalking ? lip : 0
+        );
+      }
+    } else {
+      this.player.setDialogueState(false, false, 'neutral', 0, 0, 0);
+      this.livingCity.setDialogueTarget(null, false, 'neutral', 0);
+    }
+
     if (controlsUnlocked) {
       if (this.activeVehicle) {
         this.player.x = this.activeVehicle.x;
@@ -1635,7 +1885,10 @@ export class UndercityEngine {
               this.voiceover.speak('Sert çarpışma! Aracın hasar gördü.', {
                 key: 'crash',
                 cooldownMs: 8500,
-                pitch: 0.94,
+                role: 'narrator',
+                emotion: 'fear',
+                channel: 'ambient',
+                acoustic: 'vehicle',
               });
             }
             if (res.impact > 0.28) {
@@ -1659,6 +1912,10 @@ export class UndercityEngine {
                 this.voiceover.speak('Dikkat, polis peşinde! Gözden kaybol veya güvenli eve geç.', {
                   key: 'police',
                   cooldownMs: 12000,
+                  role: 'police',
+                  emotion: 'angry',
+                  channel: 'police',
+                  acoustic: 'vehicle',
                 });
               }
             }
@@ -1769,7 +2026,14 @@ export class UndercityEngine {
             `+$${cash.toLocaleString('tr-TR')} · +${rep} saygınlık`,
             'success'
           );
-          this.voiceover.speak(`Tebrikler, ${m.title} tamamlandı!`, { key: 'mission_done', cooldownMs: 4000 });
+          this.voiceover.speak(`Tebrikler, ${m.title} tamamlandı!`, {
+            key: 'mission_done',
+            cooldownMs: 4000,
+            role: 'selin',
+            emotion: 'excited',
+            channel: 'mission',
+            acoustic: this.activeVehicle ? 'vehicle' : 'street',
+          });
           this.saveNow();
         }
       } else if (missionRes.failedMission) {
@@ -1829,8 +2093,8 @@ export class UndercityEngine {
     // Ambient aerial traffic (helicopter + jet)
     this.aerial.update(dt);
 
-    // Update living city traffic & sidewalk NPCs
-    const lightPhase = this.livingCity.update(dt, fx, fz, this.nightFactor);
+    // Update living city traffic & sidewalk NPCs (with real world collision checks)
+    const lightPhase = this.livingCity.update(dt, fx, fz, this.nightFactor, this.world);
     this.mats.updateTrafficLights(lightPhase);
 
     // Update sky, sun, clouds, fog, rain, storm lightning & wet asphalt
@@ -1853,7 +2117,14 @@ export class UndercityEngine {
     if (!this.discovered.has(curDist.id)) {
       this.discovered.add(curDist.id);
       this.pushNotification('Yeni Bölge Keşfedildi', curDist.name, 'success');
-      this.voiceover.speak(`${curDist.name} bölgesine ulaştın.`, { key: `dist_${curDist.id}`, cooldownMs: 15000 });
+      this.voiceover.speak(`${curDist.name} bölgesine ulaştın.`, {
+        key: `dist_${curDist.id}`,
+        cooldownMs: 15000,
+        role: 'narrator',
+        emotion: 'calm',
+        channel: 'ambient',
+        acoustic: this.activeVehicle ? 'vehicle' : 'street',
+      });
       this.saveNow();
     }
 
@@ -1887,8 +2158,11 @@ export class UndercityEngine {
     );
     this.audio.updateCinematicScore(this.phase, this.introTime);
 
-    // Smooth cinematic / menu / follow camera
+    // Smooth cinematic / menu / follow / dialogue camera
     this.updateCamera(dt, fx, fy, fz);
+
+    // Live spatial panning, attenuation & lip-sync level update for active Turkish dubbing
+    this.voiceover.updateListener(this.camera.position.x, this.camera.position.z, this.cameraYaw, dt);
 
     this.renderer.render(this.scene, this.camera);
 
@@ -2064,22 +2338,46 @@ export class UndercityEngine {
       _camTarget.set(fx, fy + 1.45, fz);
     }
 
-    // Building & terrain collision guard: ray-march from target to camera goal so camera never clips inside buildings or hillsides
+    // Smooth cinematic two-shot dialogue camera framing both player & NPC
+    const wantDialogueCam = this.dialogue.isActive() ? 1 : 0;
+    this.dialogueBlend = THREE.MathUtils.damp(this.dialogueBlend, wantDialogueCam, 6.5, dt);
+    if (this.dialogueBlend > 0.02) {
+      const mx = (this.player.x + this.dialogueNpcPos.x) * 0.5;
+      const mz = (this.player.z + this.dialogueNpcPos.z) * 0.5;
+      const my = (this.player.y + this.dialogueNpcPos.y) * 0.5;
+      const dx = this.dialogueNpcPos.x - this.player.x;
+      const dz = this.dialogueNpcPos.z - this.player.z;
+      const pairDist = Math.max(0.8, Math.hypot(dx, dz));
+      const sideX = -dz / pairDist;
+      const sideZ = dx / pairDist;
+      const dCamX = mx + sideX * 3.15 - (dx / pairDist) * 0.85;
+      const dCamZ = mz + sideZ * 3.15 - (dz / pairDist) * 0.85;
+      const dCamY = Math.max(groundHeightAt(dCamX, dCamZ) + 0.9, my + 1.62);
+      const tSafe = this.world.clampCameraRay(mx, mz, dCamX, dCamZ, dCamY, 0.45);
+      const safeX = mx + (dCamX - mx) * tSafe;
+      const safeZ = mz + (dCamZ - mz) * tSafe;
+      _dlgCamGoal.set(safeX, dCamY, safeZ);
+      _dlgCamTarget.set(mx, my + 1.32, mz);
+      _camGoal.lerp(_dlgCamGoal, this.dialogueBlend);
+      _camTarget.lerp(_dlgCamTarget, this.dialogueBlend);
+    }
+
+    // Building & terrain collision guard using exact OBB ray clamping
     const rayDx = _camGoal.x - _camTarget.x;
     const rayDy = _camGoal.y - _camTarget.y;
     const rayDz = _camGoal.z - _camTarget.z;
     const rayLen = Math.hypot(rayDx, rayDz);
-    if (rayLen > 2.4) {
-      const steps = 10;
-      let safeFrac = 1.0;
+    if (rayLen > 1.8) {
+      let safeFrac = this.world.clampCameraRay(_camTarget.x, _camTarget.z, _camGoal.x, _camGoal.z, _camGoal.y, 0.52);
+      const steps = 8;
       for (let s = 1; s <= steps; s++) {
-        const frac = s / steps;
+        const frac = (s / steps) * safeFrac;
         const sx = _camTarget.x + rayDx * frac;
         const sy = _camTarget.y + rayDy * frac;
         const sz = _camTarget.z + rayDz * frac;
         const groundY = groundHeightAt(sx, sz);
-        if (this.world.resolveCollisions(sx, sz, 0.55, sy).collided || sy < groundY + 0.65) {
-          safeFrac = Math.max(2.2 / rayLen, (s - 0.85) / steps);
+        if (sy < groundY + 0.65) {
+          safeFrac = Math.max(1.8 / rayLen, ((s - 0.85) / steps) * safeFrac);
           break;
         }
       }
@@ -2133,7 +2431,7 @@ export class UndercityEngine {
 
     const inSafeZone = this.isInsideSafeZone(fx, fz);
     let prompt: HudSnapshot['prompt'] = null;
-    if (!v && this.started && !this.activeInterior) {
+    if (!v && this.started && !this.activeInterior && !this.dialogue.isActive()) {
       const evt = this.worldEvents.getActiveEvent();
       const nearShop = this.getNearbyShop();
       const nearProp = this.getNearbyProperty();
@@ -2308,17 +2606,25 @@ export class UndercityEngine {
       radioStation: this.audio.getRadioState().station,
       radioVolume: this.audio.getRadioState().volume,
       appearance: { ...this.appearance },
+      voiceEnabled: this.voiceEnabled,
+      subtitlesEnabled: this.subtitlesEnabled,
+      voiceVolume: this.voiceVolume,
+      voiceState: { ...this.voiceState },
+      dialogue: this.dialogue.getHudState(),
     });
   }
 
   public dispose(): void {
     this.disposed = true;
     this.introTickCb = null;
+    this.dialogue.reset();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mouseup', this.onMouseUp);

@@ -8,7 +8,7 @@ import {
   OUTFIT_PRESETS,
 } from '../types';
 import { groundHeightAt, roadDeckYAt } from '../world/terrain';
-import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
+import { ROAD_SURFACE_OFFSET, WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
 
 const DEFAULT_CHARACTER_GLB_URL = '/models/Meshy_AI_Urban_Royalty_20261229_animate.glb';
@@ -75,6 +75,16 @@ export class PlayerController {
   private phoneMesh: THREE.Group | null = null;
   private glbPhoneMesh: THREE.Group | null = null;
   private phoneBlend = 0;
+
+  // Dialogue talking & gaze state
+  private dialogueActive = false;
+  private dialogueTalking = false;
+  private dialogueEmotion = 'neutral';
+  private dialogueLipLevel = 0;
+  private dialogueLookX = 0;
+  private dialogueLookZ = 0;
+  private dialogueClock = 0;
+  private talkBlend = 0;
 
   // Animated GLB skeletal character state
   private glbWrapper: THREE.Group | null = null;
@@ -733,17 +743,26 @@ export class PlayerController {
     }
 
     // Combine keyboard & mobile joystick relative to camera yaw
-    const moveFwd = input.forward - input.backward + input.joyY;
-    const moveSide = input.right - input.left + input.joyX;
+    const moveFwd = this.dialogueActive ? 0 : input.forward - input.backward + input.joyY;
+    const moveSide = this.dialogueActive ? 0 : input.right - input.left + input.joyX;
     const mag = Math.min(1, Math.hypot(moveFwd, moveSide));
 
-    this.isSprinting = input.sprint || mag > 0.92;
+    this.isSprinting = !this.dialogueActive && (input.sprint || mag > 0.92);
     const targetMaxSpeed = this.isSprinting ? 10.6 : 5.4;
 
     let targetVx = 0;
     let targetVz = 0;
 
-    if (mag > 0.08) {
+    if (this.dialogueActive) {
+      // Smoothly turn to face the conversation partner while staying planted
+      const targetHeading = Math.atan2(this.dialogueLookX - this.x, this.dialogueLookZ - this.z);
+      let diff = targetHeading - this.heading;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.heading += diff * Math.min(1, dt * 8);
+      this.vx = THREE.MathUtils.damp(this.vx, 0, 18, dt);
+      this.vz = THREE.MathUtils.damp(this.vz, 0, 18, dt);
+    } else if (mag > 0.08) {
       // Forward vector from camera yaw (camera looks toward -sin(yaw), -cos(yaw))
       const sinY = Math.sin(cameraYaw);
       const cosY = Math.cos(cameraYaw);
@@ -766,13 +785,14 @@ export class PlayerController {
     this.vx = THREE.MathUtils.damp(this.vx, targetVx, accelRate, dt);
     this.vz = THREE.MathUtils.damp(this.vz, targetVz, accelRate, dt);
 
-    // Jump buffering & coyote time (guarantees crisp jumps while standing, walking, or sprinting)
-    if (input.jump && !this.prevJumpInput) {
+    // Jump buffering & coyote time (suspended during dialogue so character never hops mid-sentence)
+    const jumpPressed = !this.dialogueActive && input.jump;
+    if (jumpPressed && !this.prevJumpInput) {
       this.jumpBufferTimer = 0.18;
-    } else if (input.jump && this.isGrounded) {
+    } else if (jumpPressed && this.isGrounded) {
       this.jumpBufferTimer = Math.max(this.jumpBufferTimer, 0.06);
     }
-    this.prevJumpInput = input.jump;
+    this.prevJumpInput = jumpPressed;
     this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     this.coyoteTimer = this.isGrounded ? 0.14 : Math.max(0, this.coyoteTimer - dt);
 
@@ -822,10 +842,10 @@ export class PlayerController {
     this.x = clampToWorld(finalCol.x);
     this.z = clampToWorld(finalCol.z);
 
-    // Ground height contact (support road deck offset slightly above bare terrain)
-    const onRoad = world.roads.isPointOnRoad(this.x, this.z, 3.0);
+    // Ground height contact matched to exact rendered road asphalt top (+ROAD_SURFACE_OFFSET)
+    const onRoad = world.roads.isPointOnRoad(this.x, this.z, 2.2);
     const rawGround = onRoad
-      ? roadDeckYAt(this.x, this.z) + 0.1
+      ? roadDeckYAt(this.x, this.z) + ROAD_SURFACE_OFFSET
       : Math.max(WATER_LEVEL + 0.15, groundHeightAt(this.x, this.z));
     const baseGround = Number.isFinite(rawGround) ? rawGround : WATER_LEVEL + 0.3;
 
@@ -1064,6 +1084,26 @@ export class PlayerController {
       this.rotateBoneChar(this.headBone, 0, 1, 0, -0.12 * pb);
     }
 
+    // Natural head nod & expressive arm gestures while speaking in dialogue
+    this.dialogueClock += dt;
+    this.talkBlend = THREE.MathUtils.damp(this.talkBlend, this.dialogueTalking ? 1 : 0, 10, dt);
+    if (this.talkBlend > 0.01 && this.phoneBlend < 0.2) {
+      const tb = this.talkBlend;
+      const lvl = Math.max(0.15, this.dialogueLipLevel);
+      const emoAmp = this.dialogueEmotion === 'angry' || this.dialogueEmotion === 'excited' ? 1.45 : this.dialogueEmotion === 'sad' ? 0.55 : 1.0;
+      const nod = Math.sin(this.dialogueClock * 6.5) * 0.075 * lvl * emoAmp * tb;
+      const turn = Math.sin(this.dialogueClock * 3.1) * 0.06 * tb;
+      const gestR = (-0.42 - Math.sin(this.dialogueClock * 4.8) * 0.22 * lvl * emoAmp) * tb;
+      const gestL = (-0.25 - Math.cos(this.dialogueClock * 3.9) * 0.16 * lvl * emoAmp) * tb;
+      this.rotateBoneChar(this.headBone, 1, 0, 0, nod);
+      this.rotateBoneChar(this.headBone, 0, 1, 0, turn);
+      this.rotateBoneChar(this.spine1Bone, 1, 0, 0, 0.04 * lvl * tb);
+      this.rotateBoneChar(this.rightArmBone, 1, 0, 0, gestR);
+      this.rotateBoneChar(this.rightForeArmBone, 1, 0, 0, -0.45 * tb);
+      this.rotateBoneChar(this.leftArmBone, 1, 0, 0, gestL);
+      this.rotateBoneChar(this.leftForeArmBone, 1, 0, 0, -0.32 * tb);
+    }
+
     // Subtle squash-and-stretch & forward momentum tilt on the outer wrapper
     if (this.glbWrapper) {
       const takeoffStretch = !this.isGrounded ? Math.max(0, THREE.MathUtils.clamp(this.vy / 8.5, 0, 1)) * 0.045 : 0;
@@ -1136,6 +1176,49 @@ export class PlayerController {
     } else {
       this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0, 12, dt);
       this.headGroup.rotation.x = THREE.MathUtils.damp(this.headGroup.rotation.x, 0, 10, dt);
+    }
+
+    // Procedural fallback talking gesture overlay
+    this.dialogueClock += dt;
+    this.talkBlend = THREE.MathUtils.damp(this.talkBlend, this.dialogueTalking ? 1 : 0, 10, dt);
+    if (this.talkBlend > 0.01 && this.phoneBlend < 0.2) {
+      const tb = this.talkBlend;
+      const lvl = Math.max(0.15, this.dialogueLipLevel);
+      this.headGroup.rotation.x += Math.sin(this.dialogueClock * 7.2) * 0.09 * lvl * tb;
+      this.headGroup.rotation.y = THREE.MathUtils.damp(this.headGroup.rotation.y, Math.sin(this.dialogueClock * 3.0) * 0.08 * tb, 10, dt);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(
+        this.rightArmPivot.rotation.x,
+        -0.55 - Math.sin(this.dialogueClock * 5.2) * 0.26 * lvl,
+        tb
+      );
+      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(
+        this.leftArmPivot.rotation.x,
+        -0.32 - Math.cos(this.dialogueClock * 4.1) * 0.18 * lvl,
+        tb
+      );
+    } else {
+      this.headGroup.rotation.y = THREE.MathUtils.damp(this.headGroup.rotation.y, 0, 10, dt);
+    }
+  }
+
+  public setDialogueState(
+    active: boolean,
+    talking: boolean,
+    emotion: string,
+    lipLevel: number,
+    lookX: number,
+    lookZ: number
+  ): void {
+    this.dialogueActive = active;
+    this.dialogueTalking = active && talking;
+    this.dialogueEmotion = emotion;
+    this.dialogueLipLevel = lipLevel;
+    this.dialogueLookX = lookX;
+    this.dialogueLookZ = lookZ;
+    if (active) {
+      this.vx = 0;
+      this.vz = 0;
+      this.speed = 0;
     }
   }
 

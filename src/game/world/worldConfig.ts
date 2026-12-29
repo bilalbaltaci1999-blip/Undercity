@@ -6,6 +6,16 @@ export const CHUNK_GRID = WORLD_SIZE / CHUNK_SIZE; // 24 × 24 = 576 chunks
 export const WATER_LEVEL = -1.2;
 export const COAST_BASE_Z = 3020;
 
+// Canonical road deck geometry offsets shared by rendering, vehicles, player & NPCs
+export const ROAD_CENTER_OFFSET = 0.12;
+export const ROAD_SLAB_THICKNESS = 0.28;
+export const ROAD_SURFACE_OFFSET = ROAD_CENTER_OFFSET + ROAD_SLAB_THICKNESS * 0.5; // +0.26 m exact asphalt top
+export const SIDEWALK_HEIGHT_ABOVE_ROAD = 0.10; // sidewalk sits crisply 10 cm above asphalt
+export const CURB_HEIGHT_ABOVE_ROAD = 0.12; // concrete curb lip sits 12 cm above asphalt
+
+
+
+
 export function worldToChunk(x: number, z: number): { cx: number; cz: number } {
   const cx = Math.floor((x + WORLD_HALF) / CHUNK_SIZE);
   const cz = Math.floor((z + WORLD_HALF) / CHUNK_SIZE);

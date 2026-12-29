@@ -104,12 +104,92 @@ export interface RoadSegment {
   oneWay?: boolean;
 }
 
+export type ColliderLayer = 'building' | 'barrier' | 'prop' | 'solid';
+
 export interface AABB2D {
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
   maxY: number;
+  minY?: number;
+  layer?: ColliderLayer;
+  // Optional oriented 2D box (OBB) for diagonal buildings, walls, and guardrails
+  cx?: number;
+  cz?: number;
+  hw?: number;
+  hd?: number;
+  cosY?: number;
+  sinY?: number;
+}
+
+export type VoiceRole =
+  | 'narrator'
+  | 'protagonist'
+  | 'kerem'
+  | 'selin'
+  | 'police'
+  | 'shopkeeper'
+  | 'mechanic'
+  | 'informant'
+  | 'citizen_m'
+  | 'citizen_f';
+
+export type VoiceEmotion =
+  | 'neutral'
+  | 'calm'
+  | 'happy'
+  | 'excited'
+  | 'angry'
+  | 'surprised'
+  | 'fear'
+  | 'sad'
+  | 'serious'
+  | 'sarcastic';
+
+export type VoiceChannel = 'story' | 'dialogue' | 'police' | 'mission' | 'ambient' | 'ui';
+export type AcousticEnv = 'street' | 'indoor' | 'vehicle' | 'distant';
+export type NpcRole = 'citizen' | 'police' | 'shopkeeper' | 'mechanic' | 'informant';
+export type DialogueChoiceTone = 'friendly' | 'neutral' | 'tough' | 'funny' | 'continue' | 'end';
+
+export interface VoiceStateHud {
+  status: 'idle' | 'loading' | 'speaking';
+  speaker: string;
+  role: VoiceRole;
+  emotion: VoiceEmotion;
+  text: string;
+  progress: number; // 0..1
+  level: number; // 0..1 for lip/gesture sync
+  channel: VoiceChannel;
+  source: 'gemini' | 'browser' | 'text';
+}
+
+export interface DialogueChoiceHud {
+  id: string;
+  text: string;
+  tone: DialogueChoiceTone;
+  disabled?: boolean;
+}
+
+export interface DialogueHudState {
+  active: boolean;
+  npcId: string;
+  npcName: string;
+  npcRole: NpcRole;
+  npcRoleLabel: string;
+  npcVoiceRole: VoiceRole;
+  emotion: VoiceEmotion;
+  speaker: string;
+  speakerIsPlayer: boolean;
+  text: string;
+  phase: 'npc_speaking' | 'awaiting_choice' | 'player_speaking' | 'ending';
+  voiceStatus: 'idle' | 'loading' | 'speaking';
+  voiceSource: 'gemini' | 'browser' | 'text';
+  choices: DialogueChoiceHud[];
+  attitude: number; // -2..+2
+  turnCount: number;
+  canClose: boolean;
+  districtName: string;
 }
 
 export interface InteractablePOI {
@@ -235,6 +315,11 @@ export interface HudSnapshot {
   masterVolume: number; // 0..1
   sfxVolume: number; // 0..1
   ambienceVolume: number; // 0..1
+  voiceEnabled: boolean;
+  subtitlesEnabled: boolean;
+  voiceVolume: number; // 0..1
+  voiceState: VoiceStateHud;
+  dialogue: DialogueHudState | null;
   discoveredCountPct: number;
   completedMissionCount: number;
   completedEventCount: number;

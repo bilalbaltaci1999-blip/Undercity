@@ -22,6 +22,9 @@ interface SettingsDrawerProps {
   onSetAutoTime: (enabled: boolean) => void;
   onToggleMute: () => void;
   onSetVolumes: (master: number, sfx: number, ambience: number) => void;
+  onSetVoiceEnabled: (enabled: boolean) => void;
+  onSetSubtitlesEnabled: (enabled: boolean) => void;
+  onSetVoiceVolume: (volume: number) => void;
   onManualSave: () => void;
   onTrimCache: () => void;
   onSetSkipIntroAuto: (skip: boolean) => void;
@@ -41,6 +44,9 @@ export function SettingsDrawer({
   onSetAutoTime,
   onToggleMute,
   onSetVolumes,
+  onSetVoiceEnabled,
+  onSetSubtitlesEnabled,
+  onSetVoiceVolume,
   onManualSave,
   onTrimCache,
   onSetSkipIntroAuto,
@@ -251,6 +257,41 @@ export function SettingsDrawer({
                   }
                   className="uc-range w-full"
                 />
+              </div>
+              <div className="space-y-1 pt-1 border-t border-white/10">
+                <div className="flex justify-between text-[11px] text-zinc-400">
+                  <span>Dublaj Sesi</span>
+                  <span className="font-mono-num text-zinc-200">{Math.round(hud.voiceVolume * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={hud.voiceVolume}
+                  onChange={(e) => onSetVoiceVolume(parseFloat(e.target.value))}
+                  className="uc-range w-full"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <label className="flex items-center justify-between px-2.5 py-2 bg-white/5 border border-white/10 rounded text-[11px] text-zinc-200 cursor-pointer">
+                  <span>Dublaj</span>
+                  <input
+                    type="checkbox"
+                    checked={hud.voiceEnabled}
+                    onChange={(e) => onSetVoiceEnabled(e.target.checked)}
+                    className="accent-red-600 w-3.5 h-3.5"
+                  />
+                </label>
+                <label className="flex items-center justify-between px-2.5 py-2 bg-white/5 border border-white/10 rounded text-[11px] text-zinc-200 cursor-pointer">
+                  <span>Altyazı</span>
+                  <input
+                    type="checkbox"
+                    checked={hud.subtitlesEnabled}
+                    onChange={(e) => onSetSubtitlesEnabled(e.target.checked)}
+                    className="accent-red-600 w-3.5 h-3.5"
+                  />
+                </label>
               </div>
             </div>
 

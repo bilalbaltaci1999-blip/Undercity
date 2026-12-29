@@ -4,7 +4,52 @@ import { MaterialLibrary } from '../rendering/materials';
 import { getDistrictAt } from './districts';
 import { RoadNetwork } from './roadNetwork';
 import { coastZAt, groundHeightAt, roadDeckYAt, terrainColorAt } from './terrain';
-import { CHUNK_SIZE, WATER_LEVEL, chunkCenter, mulberry32 } from './worldConfig';
+import {
+  CHUNK_SIZE,
+  CURB_HEIGHT_ABOVE_ROAD,
+  ROAD_CENTER_OFFSET,
+  ROAD_SLAB_THICKNESS,
+  SIDEWALK_HEIGHT_ABOVE_ROAD,
+  WATER_LEVEL,
+  chunkCenter,
+  mulberry32,
+} from './worldConfig';
+
+function pushOBBCollider(
+  colliders: AABB2D[],
+  cx: number,
+  cz: number,
+  width: number,
+  depth: number,
+  rotY: number,
+  maxY: number,
+  layer: AABB2D['layer'] = 'solid',
+  minY = -999
+): void {
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const cosY = Math.cos(rotY);
+  const sinY = Math.sin(rotY);
+  const absC = Math.abs(cosY);
+  const absS = Math.abs(sinY);
+  const bhw = absC * hw + absS * hd;
+  const bhd = absS * hw + absC * hd;
+  colliders.push({
+    minX: cx - bhw,
+    maxX: cx + bhw,
+    minZ: cz - bhd,
+    maxZ: cz + bhd,
+    maxY,
+    minY,
+    layer,
+    cx,
+    cz,
+    hw,
+    hd,
+    cosY,
+    sinY,
+  });
+}
 import {
   addCivicLandmarksToChunk,
   addHighwayGantrySign,
@@ -671,7 +716,13 @@ function makeBuildingVariant(
   parent.add(bGroup);
 }
 
-function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX: number, centerZ: number): void {
+function addAirportLandmarks(
+  group: THREE.Group,
+  mats: MaterialLibrary,
+  colliders: AABB2D[],
+  centerX: number,
+  centerZ: number
+): void {
   const towerX = -3320 - centerX;
   const towerZ = -520 - centerZ;
   if (Math.abs(towerX) < CHUNK_SIZE * 0.65 && Math.abs(towerZ) < CHUNK_SIZE * 0.65) {
@@ -730,12 +781,21 @@ function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX:
     tower.add(concourse, glassFront, terminalRoof, hangar, hangarRoof, radarMast, radarDish);
 
     group.add(tower);
+
+    // Solid colliders for airport control tower, terminal concourse, hangar & radar mast
+    const twx = -3320;
+    const twz = -520;
+    pushOBBCollider(colliders, twx, twz, 16, 16, 0, wy + 52, 'building');
+    pushOBBCollider(colliders, twx, twz - 48, 92, 28, 0, wy + 15.5, 'building');
+    pushOBBCollider(colliders, twx - 76, twz - 52, 44, 36, 0, wy + 17, 'building');
+    pushOBBCollider(colliders, twx + 16, twz - 48, 2.6, 2.6, 0, wy + 29, 'solid');
   }
 }
 
 function addSpecialDistrictLandmarks(
   group: THREE.Group,
   mats: MaterialLibrary,
+  colliders: AABB2D[],
   geometries: THREE.BufferGeometry[],
   centerX: number,
   centerZ: number
@@ -775,6 +835,10 @@ function addSpecialDistrictLandmarks(
       boom.position.set(craneX, deckY + 26, craneZ + 12);
       boom.scale.set(20, 2.4, 48);
       group.add(legL, legR, boom);
+      const cwx = centerX + craneX;
+      const cwz = centerZ + craneZ;
+      pushOBBCollider(colliders, cwx - 8, cwz, 2.5, 2.5, 0, deckY + 34, 'solid');
+      pushOBBCollider(colliders, cwx + 8, cwz, 2.5, 2.5, 0, deckY + 34, 'solid');
     }
 
     // Moored cargo container ship alongside the west harbor berth
@@ -802,6 +866,7 @@ function addSpecialDistrictLandmarks(
         group.add(stack);
       }
     }
+    pushOBBCollider(colliders, centerX + shipX, centerZ + shipZ, 20.6, 109, 0, WATER_LEVEL + 20, 'building');
 
     // Channel navigation buoys (red port / green starboard)
     for (let b = 0; b < 2; b++) {
@@ -847,6 +912,9 @@ function addSpecialDistrictLandmarks(
     standRoof.scale.set(82, 0.9, 20);
     arch.add(stand, standRoof);
     group.add(arch);
+    pushOBBCollider(colliders, archWorldX - 14, archWorldZ, 2.6, 2.6, 0, wy + 12, 'solid');
+    pushOBBCollider(colliders, archWorldX + 14, archWorldZ, 2.6, 2.6, 0, wy + 12, 'solid');
+    pushOBBCollider(colliders, archWorldX, archWorldZ - 28, 78, 16, 0, wy + 14.5, 'building');
   }
 
   // 3. Natural Crater Lake exists in terrain.ts at (0, -3320); skip legacy downtown pond
@@ -881,6 +949,9 @@ function addSpecialDistrictLandmarks(
     cap.scale.set(1.9, 3.6, 1.9);
     mon.add(plazaPad, glowRing, step1, step2, obelisk, cap);
     group.add(mon);
+    // Solid monument steps & central obelisk (plaza stone apron stays walkable)
+    pushOBBCollider(colliders, 0, -28, 16, 16, 0, wy + 1.15, 'solid');
+    pushOBBCollider(colliders, 0, -28, 3.8, 3.8, 0, wy + 34, 'building');
   }
 
   // 5. UNDERCITY Stadium / Arena at (-950, 1250)
@@ -913,6 +984,7 @@ function addSpecialDistrictLandmarks(
       canopy.rotation.y = a;
       canopy.scale.set(44, 1.4, 28);
       std.add(canopy);
+      pushOBBCollider(colliders, -950 + sx, 1250 + sz, 42, 22, a, wy + 22, 'building');
     }
 
     for (const sx of [-68, 68]) {
@@ -924,6 +996,7 @@ function addSpecialDistrictLandmarks(
         lamp.position.set(sx, 43.2, sz);
         lamp.scale.set(7.5, 2.2, 2.2);
         std.add(pylon, lamp);
+        pushOBBCollider(colliders, -950 + sx, 1250 + sz, 2.4, 2.4, 0, wy + 44, 'solid');
       }
     }
     group.add(std);
@@ -962,6 +1035,8 @@ function addSpecialDistrictLandmarks(
     beaconGlow.scale.set(6.4, 1.4, 6.4);
     lh.add(deck, tower, stripe, lantern, beaconGlow, dome, keeper, keeperRoof);
     group.add(lh);
+    pushOBBCollider(colliders, 3650, 3180, 10.2, 10.2, 0, wy + 38, 'building');
+    pushOBBCollider(colliders, 3650 + 9.5, 3180, 8.8, 6.6, 0, wy + 8, 'building');
   }
 
   // 7. Scenic Wooden Viewing Pier on the South Shore of Crater Lake (0, -2860)
@@ -987,12 +1062,18 @@ function addSpecialDistrictLandmarks(
     const dockPostR = dockPostL.clone();
     dockPostR.position.x = lakePierLx + 3.6;
     group.add(pierDeck, railL, railR, dockLampL, dockLampR, dockPostL, dockPostR);
+    // Viewing pier side railings prevent walking/falling straight through timber rails
+    pushOBBCollider(colliders, -4.0, -2905 - 24, 0.55, 68, 0, WATER_LEVEL + 2.2, 'barrier');
+    pushOBBCollider(colliders, 4.0, -2905 - 24, 0.55, 68, 0, WATER_LEVEL + 2.2, 'barrier');
   }
 }
 
 function addTrafficLightGantry(
   group: THREE.Group,
   mats: MaterialLibrary,
+  colliders: AABB2D[],
+  centerX: number,
+  centerZ: number,
   lx: number,
   wy: number,
   lz: number,
@@ -1021,11 +1102,15 @@ function addTrafficLightGantry(
   grn.scale.set(0.28, 0.28, 0.08);
   g.add(pole, arm, box, red, yel, grn);
   group.add(g);
+  pushOBBCollider(colliders, centerX + lx, centerZ + lz, 0.48, 0.48, rotY, wy + 6.2, 'solid');
 }
 
 function addBillboard(
   group: THREE.Group,
   mats: MaterialLibrary,
+  colliders: AABB2D[],
+  centerX: number,
+  centerZ: number,
   lx: number,
   wy: number,
   lz: number,
@@ -1049,6 +1134,7 @@ function addBillboard(
   faceB.position.z = -0.36;
   g.add(pylon, frame, faceF, faceB);
   group.add(g);
+  pushOBBCollider(colliders, centerX + lx, centerZ + lz, 0.95, 0.95, rotY, wy + 10.5, 'solid');
 }
 
 export function computeChunkBuildingLots(
@@ -1242,15 +1328,19 @@ export function buildChunk(
       const z0 = s.az + dz * t0;
       const x1 = s.ax + dx * t1;
       const z1 = s.az + dz * t1;
-      const y0 = roadDeckYAt(x0, z0) + 0.12;
-      const y1 = roadDeckYAt(x1, z1) + 0.12;
-      const my = (y0 + y1) * 0.5;
+      const y0 = roadDeckYAt(x0, z0) + ROAD_CENTER_OFFSET;
+      const y1 = roadDeckYAt(x1, z1) + ROAD_CENTER_OFFSET;
+      // Tiny deterministic epsilon eliminates intersection/chunk seam z-fighting
+      const zFightEps = (s.id % 5) * 0.004;
+      const my = (y0 + y1) * 0.5 + zFightEps;
+      const roadTopY = my + ROAD_SLAB_THICKNESS * 0.5;
+      const swTopY = roadTopY + SIDEWALK_HEIGHT_ABOVE_ROAD;
       const segLen = Math.hypot(x1 - x0, z1 - z0) + 2.6; // overlap eliminates intersection/chunk seams
       const pitch = -Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
       const minGroundY = Math.min(groundHeightAt(x0, z0), groundHeightAt(mx, mz), groundHeightAt(x1, z1));
       const isBridge = minGroundY < WATER_LEVEL + 0.35;
 
-      const roadGeo = new THREE.BoxGeometry(s.width, 0.28, segLen);
+      const roadGeo = new THREE.BoxGeometry(s.width, ROAD_SLAB_THICKNESS, segLen);
       const uv = roadGeo.attributes.uv as THREE.BufferAttribute;
       const repeatZ = Math.max(1, segLen / 18);
       for (let u = 0; u < uv.count; u++) {
@@ -1303,20 +1393,17 @@ export function buildChunk(
           parapet.rotation.x = pitch;
           parapet.scale.set(0.65, 1.35, segLen);
           group.add(parapet);
-          // Stepped parapet colliders along the rail so diagonal bridges stay solid without blocking lanes
-          const pSteps = Math.max(1, Math.ceil(segLen / 9));
-          for (let ps = 0; ps < pSteps; ps++) {
-            const pt = (ps + 0.5) / pSteps;
-            const bx = x0 + (x1 - x0) * pt + perpX * railOff * side;
-            const bz = z0 + (z1 - z0) * pt + perpZ * railOff * side;
-            colliders.push({
-              minX: bx - 0.55,
-              maxX: bx + 0.55,
-              minZ: bz - 0.55,
-              maxZ: bz + 0.55,
-              maxY: my + 1.6,
-            });
-          }
+          // Exact oriented bridge parapet collider along full rail length (no diagonal gaps)
+          pushOBBCollider(
+            colliders,
+            mx + perpX * railOff * side,
+            mz + perpZ * railOff * side,
+            0.78,
+            segLen,
+            angle,
+            my + 1.65,
+            'barrier'
+          );
         }
 
         // Twin cylindrical/box piers descending cleanly down into the waterway bed
@@ -1365,53 +1452,63 @@ export function buildChunk(
 
       // Sidewalk shoulders with proportional UV repeat & raised concrete curbstones on dry urban roads
       if (!isBridge && (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal')) {
-        const swWidth = s.width + 6.8;
-        const swGeo = new THREE.BoxGeometry(swWidth, 0.24, segLen - 0.6);
+        // Sidewalk sits crisply above road surface (+SIDEWALK_HEIGHT_ABOVE_ROAD), flanking asphalt outside lanes
+        const swWidth = 3.4;
+        const swGeo = new THREE.BoxGeometry(swWidth, 0.34, segLen - 0.6);
         const swUv = swGeo.attributes.uv as THREE.BufferAttribute;
         const swRepeatZ = Math.max(1, segLen / 14);
         for (let u = 0; u < swUv.count; u++) {
           swUv.setY(u, swUv.getY(u) * swRepeatZ);
         }
         geometries.push(swGeo);
-        const swMesh = new THREE.Mesh(swGeo, mats.sidewalkMat);
-        swMesh.position.set(mx - center.x, my - 0.06, mz - center.z);
-        swMesh.rotation.order = 'YXZ';
-        swMesh.rotation.y = angle;
-        swMesh.rotation.x = pitch;
-        swMesh.receiveShadow = true;
-        group.add(swMesh);
-
-        // Raised concrete curbstones flanking asphalt edge for crisp street definition
         const curbPerpX = Math.cos(angle);
         const curbPerpZ = -Math.sin(angle);
-        const curbOff = s.width * 0.5 + 0.22;
+        const swOff = s.width * 0.5 + swWidth * 0.5 + 0.08;
+        for (const side of [-1, 1]) {
+          const swMesh = new THREE.Mesh(swGeo, mats.sidewalkMat);
+          swMesh.position.set(
+            mx + curbPerpX * swOff * side - center.x,
+            swTopY - 0.17,
+            mz + curbPerpZ * swOff * side - center.z
+          );
+          swMesh.rotation.order = 'YXZ';
+          swMesh.rotation.y = angle;
+          swMesh.rotation.x = pitch;
+          swMesh.receiveShadow = true;
+          group.add(swMesh);
+        }
+
+        // Raised concrete curbstones flanking asphalt edge for crisp street definition
+        const curbOff = s.width * 0.5 + 0.2;
         for (const side of [-1, 1]) {
           const curb = new THREE.Mesh(sharedUnitBox, mats.medianMat);
           curb.position.set(
             mx + curbPerpX * curbOff * side - center.x,
-            my - 0.02,
+            roadTopY + CURB_HEIGHT_ABOVE_ROAD - 0.26,
             mz + curbPerpZ * curbOff * side - center.z
           );
           curb.rotation.order = 'YXZ';
           curb.rotation.y = angle;
           curb.rotation.x = pitch;
-          curb.scale.set(0.38, 0.24, segLen - 0.6);
+          curb.scale.set(0.38, 0.26, segLen - 0.6);
           group.add(curb);
         }
 
         // Raised central concrete boulevard median on wide 4-lane urban/coastal arterials
         if ((s.kind === 'arterial' || s.kind === 'coastal') && s.width >= 16 && segLen > 28 && k > 0 && k < subSteps - 1) {
+          const medLen = segLen * 0.72;
           const med = new THREE.Mesh(sharedUnitBox, mats.medianMat);
-          med.position.set(mx - center.x, my + 0.04, mz - center.z);
+          med.position.set(mx - center.x, roadTopY - 0.02, mz - center.z);
           med.rotation.order = 'YXZ';
           med.rotation.y = angle;
           med.rotation.x = pitch;
-          med.scale.set(0.95, 0.3, segLen * 0.72);
+          med.scale.set(0.95, 0.34, medLen);
           group.add(med);
+          pushOBBCollider(colliders, mx, mz, 1.0, medLen, angle, roadTopY + 0.42, 'barrier');
           if (palmZone) {
             hedgeTransforms.push({
               x: mx - center.x,
-              y: my + 0.32,
+              y: roadTopY + 0.32,
               z: mz - center.z,
               rotY: angle,
               scaleZ: Math.max(1, (segLen * 0.62) / 4.8),
@@ -1632,8 +1729,11 @@ export function buildChunk(
             addTrafficLightGantry(
               group,
               mats,
+              colliders,
+              center.x,
+              center.z,
               cwx + perpX * (s.width * 0.5 + 1.2),
-              my,
+              swTopY,
               cwz + perpZ * (s.width * 0.5 + 1.2),
               angle + Math.PI
             );
@@ -1655,36 +1755,37 @@ export function buildChunk(
           rail.rotation.y = angle;
           rail.rotation.x = pitch;
           group.add(rail);
-          // Stepped guardrail colliders along the outer shoulder
-          const rSteps = Math.max(1, Math.ceil(segLen / 10));
-          for (let rs = 0; rs < rSteps; rs++) {
-            const rt = (rs + 0.5) / rSteps;
-            const rx = x0 + (x1 - x0) * rt + perpX * railOff * side;
-            const rz = z0 + (z1 - z0) * rt + perpZ * railOff * side;
-            colliders.push({
-              minX: rx - 0.42,
-              maxX: rx + 0.42,
-              minZ: rz - 0.42,
-              maxZ: rz + 0.42,
-              maxY: my + 1.4,
-            });
-          }
+          // Exact oriented guardrail collider matching steel rail
+          pushOBBCollider(
+            colliders,
+            mx + perpX * railOff * side,
+            mz + perpZ * railOff * side,
+            0.42,
+            segLen - 1.0,
+            angle,
+            roadTopY + 1.2,
+            'barrier'
+          );
         }
-        // Central concrete highway median barrier divider
+        // Central concrete highway median barrier divider (solid!)
         if (s.width >= 20) {
           const hMed = new THREE.Mesh(sharedUnitBox, mats.medianMat);
-          hMed.position.set(mx - center.x, my + 0.04, mz - center.z);
+          hMed.position.set(mx - center.x, roadTopY - 0.02, mz - center.z);
           hMed.rotation.order = 'YXZ';
           hMed.rotation.y = angle;
           hMed.rotation.x = pitch;
           hMed.scale.set(0.68, 0.92, segLen - 0.8);
           group.add(hMed);
+          pushOBBCollider(colliders, mx, mz, 0.78, segLen - 0.8, angle, roadTopY + 1.05, 'barrier');
         }
         if (k === 0 && rng() > 0.45) {
           const side = rng() > 0.5 ? 1 : -1;
           addBillboard(
             group,
             mats,
+            colliders,
+            center.x,
+            center.z,
             mx + perpX * (s.width * 0.5 + 10) * side - center.x,
             my,
             mz + perpZ * (s.width * 0.5 + 10) * side - center.z,
@@ -1702,7 +1803,10 @@ export function buildChunk(
             mz - center.z,
             s.width,
             angle,
-            Math.floor(rng() * mats.gantrySignMats.length)
+            Math.floor(rng() * mats.gantrySignMats.length),
+            colliders,
+            center.x,
+            center.z
           );
         }
         if (k === 1 && rng() > 0.62) {
@@ -1743,6 +1847,9 @@ export function buildChunk(
         addBillboard(
           group,
           mats,
+          colliders,
+          center.x,
+          center.z,
           mx + perpX * (s.width * 0.5 + 7.5) - center.x,
           my,
           mz + perpZ * (s.width * 0.5 + 7.5) - center.z,
@@ -1754,11 +1861,11 @@ export function buildChunk(
   }
 
   // 3. Special Landmarks & Realistic Civic Infrastructure (Hospital, Police, Fire, Gas Stations, Mall, Supermarket, Parking Garage, Construction Site, Cafe, Dealership)
-  addAirportLandmarks(group, mats, center.x, center.z);
-  addSpecialDistrictLandmarks(group, mats, geometries, center.x, center.z);
+  addAirportLandmarks(group, mats, colliders, center.x, center.z);
+  addSpecialDistrictLandmarks(group, mats, colliders, geometries, center.x, center.z);
   addCivicLandmarksToChunk(group, mats, colliders, center.x, center.z);
 
-  // 4. Deterministic Buildings — exact same footprints rendered on the real city map!
+  // 4. Deterministic Buildings — exact rotated OBB colliders matching real footprints!
   const buildingLots = computeChunkBuildingLots(cx, cz, roads);
   for (let i = 0; i < buildingLots.length; i++) {
     const lot = buildingLots[i];
@@ -1778,17 +1885,26 @@ export function buildChunk(
       rng
     );
 
-    const cosA = Math.abs(Math.cos(lot.rotY));
-    const sinA = Math.abs(Math.sin(lot.rotY));
-    const hw = cosA * lot.w * 0.5 + sinA * lot.d * 0.5;
-    const hd = sinA * lot.w * 0.5 + cosA * lot.d * 0.5;
-    colliders.push({
-      minX: lot.wx - hw,
-      maxX: lot.wx + hw,
-      minZ: lot.wz - hd,
-      maxZ: lot.wz + hd,
-      maxY: wy + lot.h,
-    });
+    pushOBBCollider(colliders, lot.wx, lot.wz, lot.w, lot.d, lot.rotY, wy + lot.h, 'building');
+
+    // Villa compounds include low perimeter privacy walls at ±w * 0.72
+    if (lotDist.zoneType === 'villa') {
+      const cosR = Math.cos(lot.rotY);
+      const sinR = Math.sin(lot.rotY);
+      for (const side of [-1, 1]) {
+        const ox = side * lot.w * 0.72;
+        pushOBBCollider(
+          colliders,
+          lot.wx + ox * cosR,
+          lot.wz - ox * sinR,
+          0.55,
+          lot.d * 1.52,
+          lot.rotY,
+          wy + 2.0,
+          'barrier'
+        );
+      }
+    }
   }
 
   // 5. Trees (InstancedMesh for high density & low draw calls)
@@ -2041,20 +2157,8 @@ export function buildChunk(
       cabins.setMatrixAt(i, _mat4);
       _color.setHex(t.color);
       bodies.setColorAt(i, _color);
-      // Solid parked car collider (matches 1.9 x 4.2m rotated footprint)
-      const pwx = center.x + t.x;
-      const pwz = center.z + t.z;
-      const cCos = Math.abs(Math.cos(t.rotY));
-      const cSin = Math.abs(Math.sin(t.rotY));
-      const pHw = cCos * 0.95 + cSin * 2.1;
-      const pHd = cSin * 0.95 + cCos * 2.1;
-      colliders.push({
-        minX: pwx - pHw,
-        maxX: pwx + pHw,
-        minZ: pwz - pHd,
-        maxZ: pwz + pHd,
-        maxY: t.y + 1.5,
-      });
+      // Solid exact OBB parked car collider (matches 1.9 x 4.2m rotated footprint)
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 1.9, 4.2, t.rotY, t.y + 1.5, 'solid');
     }
     bodies.instanceMatrix.needsUpdate = true;
     cabins.instanceMatrix.needsUpdate = true;
@@ -2064,7 +2168,7 @@ export function buildChunk(
     group.add(bodies, cabins);
   }
 
-  // Build InstancedMesh for Palm Trees (boulevards & coastal beaches)
+  // Build InstancedMesh for Palm Trees (boulevards & coastal beaches) with solid trunk colliders
   if (palmTransforms.length > 0) {
     const pTrunks = new THREE.InstancedMesh(sharedPalmTrunkGeo, mats.trunkMat, palmTransforms.length);
     const pCrowns = new THREE.InstancedMesh(sharedPalmCrownGeo, mats.palmLeafMat, palmTransforms.length);
@@ -2077,6 +2181,7 @@ export function buildChunk(
       _mat4.compose(_pos, _quat, _scale);
       pTrunks.setMatrixAt(i, _mat4);
       pCrowns.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.72, 0.72, 0, t.y + 8.5 * t.scale, 'solid');
     }
     pTrunks.instanceMatrix.needsUpdate = true;
     pCrowns.instanceMatrix.needsUpdate = true;
@@ -2095,6 +2200,7 @@ export function buildChunk(
       _scale.set(1, 1, 1);
       _mat4.compose(_pos, _quat, _scale);
       mesh.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.42, 0.42, 0, t.y + 1.0, 'prop');
     }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
@@ -2111,6 +2217,7 @@ export function buildChunk(
       _scale.set(1, 1, 1);
       _mat4.compose(_pos, _quat, _scale);
       mesh.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.32, 0.32, 0, t.y + 1.0, 'prop');
     }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
@@ -2132,6 +2239,7 @@ export function buildChunk(
       shrubs.setMatrixAt(i, _mat4);
       _color.setRGB(0.2 + t.tint * 0.08, 0.36 + t.tint * 0.1, 0.16 + t.tint * 0.05);
       shrubs.setColorAt(i, _color);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 1.35, 2.35, t.rotY, t.y + 1.4, 'prop');
     }
     boxes.instanceMatrix.needsUpdate = true;
     shrubs.instanceMatrix.needsUpdate = true;
@@ -2152,6 +2260,7 @@ export function buildChunk(
       _scale.set(1, 1, 1);
       _mat4.compose(_pos, _quat, _scale);
       mesh.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 2.0, 0.72, t.rotY, t.y + 0.9, 'prop');
     }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
@@ -2184,6 +2293,8 @@ export function buildChunk(
       _pos.set(t.x - sinR * 2.25, t.y, t.z - cosR * 2.25);
       _mat4.compose(_pos, _quat, _scale);
       postsR.setMatrixAt(i, _mat4);
+      // Solid shelter back/frame footprint
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 1.35, 4.9, t.rotY, t.y + 2.8, 'solid');
     }
     for (const m of [postsL, postsR, glasses, roofs, ads]) {
       m.instanceMatrix.needsUpdate = true;
@@ -2227,6 +2338,7 @@ export function buildChunk(
       tops.setMatrixAt(i, _mat4);
       _color.setHex(t.color);
       tops.setColorAt(i, _color);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.36, 0.36, 0, t.y + 2.6, 'prop');
     }
     poles.instanceMatrix.needsUpdate = true;
     tops.instanceMatrix.needsUpdate = true;
@@ -2246,6 +2358,7 @@ export function buildChunk(
       _scale.set(1, 1, 1);
       _mat4.compose(_pos, _quat, _scale);
       bins.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.62, 0.62, 0, t.y + 1.05, 'prop');
     }
     bins.instanceMatrix.needsUpdate = true;
     bins.computeBoundingSphere();
@@ -2265,6 +2378,7 @@ export function buildChunk(
       _mat4.compose(_pos, _quat, _scale);
       bodies.setMatrixAt(i, _mat4);
       faces.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.95, 0.78, t.rotY, t.y + 1.9, 'prop');
     }
     bodies.instanceMatrix.needsUpdate = true;
     faces.instanceMatrix.needsUpdate = true;
@@ -2286,6 +2400,7 @@ export function buildChunk(
       _scale.set(1, 1, 1);
       _mat4.compose(_pos, _quat, _scale);
       posts.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.28, 0.28, 0, t.y + 3.2, 'prop');
     }
     posts.instanceMatrix.needsUpdate = true;
     posts.computeBoundingSphere();
@@ -2322,6 +2437,7 @@ export function buildChunk(
       _scale.set(1, 1, t.scaleZ);
       _mat4.compose(_pos, _quat, _scale);
       hedges.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.85, 4.6 * t.scaleZ, t.rotY, t.y + 1.1, 'barrier');
     }
     hedges.instanceMatrix.needsUpdate = true;
     hedges.computeBoundingSphere();
@@ -2339,6 +2455,7 @@ export function buildChunk(
       _scale.set(1, 1, 1);
       _mat4.compose(_pos, _quat, _scale);
       barriers.setMatrixAt(i, _mat4);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 0.72, 2.3, t.rotY, t.y + 1.15, 'barrier');
     }
     barriers.instanceMatrix.needsUpdate = true;
     barriers.computeBoundingSphere();
@@ -2362,6 +2479,7 @@ export function buildChunk(
       tops.setMatrixAt(i, _mat4);
       _color.setHex(t.color);
       tops.setColorAt(i, _color);
+      pushOBBCollider(colliders, center.x + t.x, center.z + t.z, 1.35, 1.35, 0, t.y + 1.2, 'prop');
     }
     for (const m of [tables, poles, tops]) {
       m.instanceMatrix.needsUpdate = true;
