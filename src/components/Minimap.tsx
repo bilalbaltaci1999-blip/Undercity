@@ -4,6 +4,7 @@ import { INTERACTABLE_POIS } from '../game/world/districts';
 import {
   CityMapAtlas,
   MAP_BUILDINGS_SIZE,
+  MAP_OCEAN_DEEP,
   MAP_TERRAIN_SIZE,
   drawRoadSegmentCased,
 } from '../game/world/mapRenderer';
@@ -56,7 +57,7 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
     ctx.clip();
 
     // Base fill
-    ctx.fillStyle = '#0c0f14';
+    ctx.fillStyle = MAP_OCEAN_DEEP;
     ctx.fillRect(0, 0, size, size);
 
     // 1. Real pre-rendered Terrain & Building Footprint slices from CityMapAtlas

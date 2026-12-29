@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InputState } from '../types';
-import { groundHeightAt } from '../world/terrain';
+import { groundHeightAt, roadDeckYAt } from '../world/terrain';
 import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
 
@@ -241,7 +241,9 @@ export class PlayerController {
 
     // Ground height contact (support road deck offset slightly above bare terrain)
     const onRoad = world.roads.isPointOnRoad(this.x, this.z, 3.0);
-    const baseGround = Math.max(WATER_LEVEL + 0.15, groundHeightAt(this.x, this.z)) + (onRoad ? 0.24 : 0);
+    const baseGround = onRoad
+      ? roadDeckYAt(this.x, this.z) + 0.1
+      : Math.max(WATER_LEVEL + 0.15, groundHeightAt(this.x, this.z));
 
     const wasGrounded = this.isGrounded;
     this.y += this.vy * dt;

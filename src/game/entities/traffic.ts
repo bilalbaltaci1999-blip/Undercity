@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoadNetwork } from '../world/roadNetwork';
-import { groundHeightAt } from '../world/terrain';
+import { roadDeckYAt } from '../world/terrain';
 import { WATER_LEVEL } from '../world/worldConfig';
 
 interface TrafficCar {
@@ -244,7 +244,7 @@ export class LivingCitySystem {
       const perpZ = fx * 3.1;
       c.x = na.x + dx * c.t + perpX;
       c.z = na.z + dz * c.t + perpZ;
-      const y = Math.max(WATER_LEVEL + 0.5, groundHeightAt(c.x, c.z)) + 0.24;
+      const y = roadDeckYAt(c.x, c.z) + 0.1;
       c.heading = Math.atan2(dx, dz);
 
       c.group.position.set(c.x, y, c.z);
@@ -292,7 +292,7 @@ export class LivingCitySystem {
       const sidewalkOff = 8.4 * p.side;
       const wx = na.x + dx * p.t - fz * sidewalkOff;
       const wz = na.z + dz * p.t + fx * sidewalkOff;
-      const wy = Math.max(WATER_LEVEL + 0.5, groundHeightAt(wx, wz)) + 0.2;
+      const wy = roadDeckYAt(wx, wz) + 0.08;
 
       p.anim += dt * 7.5;
       p.legL.rotation.x = Math.sin(p.anim) * 0.5;

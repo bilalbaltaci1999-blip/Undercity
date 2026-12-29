@@ -3,7 +3,7 @@ import { AABB2D, DistrictDef } from '../types';
 import { MaterialLibrary } from '../rendering/materials';
 import { getDistrictAt } from './districts';
 import { RoadNetwork } from './roadNetwork';
-import { coastZAt, groundHeightAt, terrainColorAt } from './terrain';
+import { coastZAt, groundHeightAt, roadDeckYAt, terrainColorAt } from './terrain';
 import { CHUNK_SIZE, WATER_LEVEL, chunkCenter, mulberry32 } from './worldConfig';
 
 export interface BuildingLot {
@@ -527,8 +527,8 @@ function addSpecialDistrictLandmarks(
     }
   }
 
-  // 2. Raceway Start/Finish Gantry Arch & Grandstand at (3450, -970)
-  const archWorldX = 3450;
+  // 2. Raceway Start/Finish Gantry Arch & Grandstand at (3550, -970)
+  const archWorldX = 3550;
   const archWorldZ = -970;
   const ax = archWorldX - centerX;
   const az = archWorldZ - centerZ;
@@ -773,10 +773,10 @@ export function computeChunkBuildingLots(
       const wy = groundHeightAt(wx, wz);
       if (wy < WATER_LEVEL + 1.0 || wy > 52) continue;
       if (Math.hypot(wx, wz + 1350) < 280) continue; // Grand Park green space
-      if (Math.hypot(wx - 3450, wz + 1250) < 520) continue; // Raceway track area
+      if (Math.hypot(wx - 3550, wz + 1250) < 540) continue; // Raceway track area
       if (Math.hypot(wx + 1450, wz - 1280) < 165) continue; // Stadium arena
       if (Math.hypot(wx + 1180, wz - 2900) < 52) continue; // Lighthouse headland
-      if (Math.abs(wx + 2850) < 780 && Math.abs(wz - 2240) < 125) continue; // Runway clearzone
+      if (Math.abs(wx + 2900) < 820 && Math.abs(wz - 2240) < 130) continue; // Runway clearzone
       if (Math.hypot(wx, wz + 12) < 52) continue; // Spawn plaza + obelisk monument
 
       const bw =
@@ -911,11 +911,12 @@ export function buildChunk(
       const z0 = s.az + dz * t0;
       const x1 = s.ax + dx * t1;
       const z1 = s.az + dz * t1;
-      const y0 = Math.max(WATER_LEVEL + 0.65, groundHeightAt(x0, z0)) + 0.14;
-      const y1 = Math.max(WATER_LEVEL + 0.65, groundHeightAt(x1, z1)) + 0.14;
+      const y0 = roadDeckYAt(x0, z0);
+      const y1 = roadDeckYAt(x1, z1);
       const my = (y0 + y1) * 0.5;
       const segLen = Math.hypot(x1 - x0, z1 - z0) + 1.8; // slight overlap eliminates intersection seams
       const pitch = -Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
+      const isBridge = groundHeightAt(mx, mz) < WATER_LEVEL + 0.35;
 
       const roadGeo = new THREE.BoxGeometry(s.width, 0.22, segLen);
       const uv = roadGeo.attributes.uv as THREE.BufferAttribute;
@@ -944,8 +945,51 @@ export function buildChunk(
       mesh.receiveShadow = true;
       group.add(mesh);
 
-      // Sidewalk shoulders on urban arterials & streets
-      if (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal') {
+      // Real 3D Bridge Structure (concrete deck, side parapets & seabed support piers)
+      if (isBridge && s.kind !== 'runway') {
+        const deckW = s.width + 2.4;
+        const deck = new THREE.Mesh(sharedUnitBox, mats.bridgeDeckMat);
+        deck.position.set(mx - center.x, my - 1.25, mz - center.z);
+        deck.rotation.order = 'YXZ';
+        deck.rotation.y = angle;
+        deck.rotation.x = pitch;
+        deck.scale.set(deckW, 1.18, segLen);
+        group.add(deck);
+
+        const perpX = Math.cos(angle);
+        const perpZ = -Math.sin(angle);
+        const railOff = s.width * 0.5 + 0.72;
+        for (const side of [-1, 1]) {
+          const parapet = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+          parapet.position.set(
+            mx + perpX * railOff * side - center.x,
+            my - 0.1,
+            mz + perpZ * railOff * side - center.z
+          );
+          parapet.rotation.order = 'YXZ';
+          parapet.rotation.y = angle;
+          parapet.rotation.x = pitch;
+          parapet.scale.set(0.65, 1.35, segLen);
+          group.add(parapet);
+        }
+
+        // Twin cylindrical/box piers descending cleanly down into the waterway bed
+        const pierH = my - (WATER_LEVEL - 8.5);
+        for (const side of [-1, 1]) {
+          const pier = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+          pier.position.set(
+            mx + perpX * (s.width * 0.34) * side - center.x,
+            WATER_LEVEL - 8.5,
+            mz + perpZ * (s.width * 0.34) * side - center.z
+          );
+          pier.rotation.y = angle;
+          pier.scale.set(2.4, Math.max(2, pierH), 3.2);
+          group.add(pier);
+        }
+      }
+
+      // Sidewalk shoulders on dry urban arterials & streets
+      if (!isBridge && (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal')) {
         const swWidth = s.width + 6.4;
         const swGeo = new THREE.BoxGeometry(swWidth, 0.18, segLen - 0.8);
         geometries.push(swGeo);

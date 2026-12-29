@@ -11,10 +11,11 @@ import {
   Maximize2,
 } from 'lucide-react';
 import { DistrictDef, HudSnapshot, InteractablePOI } from '../game/types';
-import { DISTRICTS, INTERACTABLE_POIS, getDistrictAt } from '../game/world/districts';
+import { DISTRICTS, DISTRICT_SHORT_LABELS, INTERACTABLE_POIS, getDistrictAt } from '../game/world/districts';
 import {
   CityMapAtlas,
   MAP_BUILDINGS_SIZE,
+  MAP_OCEAN_DEEP,
   MAP_TERRAIN_SIZE,
   drawRoadSegmentCased,
 } from '../game/world/mapRenderer';
@@ -60,10 +61,10 @@ export function FullMapModal({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  const [canvasDims, setCanvasDims] = useState({ w: 840, h: 580 });
-  const [zoom, setZoom] = useState(1.25);
-  const [panX, setPanX] = useState(hud.x * 0.45);
-  const [panZ, setPanZ] = useState(hud.z * 0.45);
+  const [canvasDims, setCanvasDims] = useState({ w: 960, h: 640 });
+  const [zoom, setZoom] = useState(1.12);
+  const [panX, setPanX] = useState(hud.x * 0.35);
+  const [panZ, setPanZ] = useState(hud.z * 0.35);
   const [selected, setSelected] = useState<Selection>({
     kind: 'district',
     item: DISTRICTS.find((d) => d.id === hud.districtId) ?? DISTRICTS[0],
@@ -104,7 +105,7 @@ export function FullMapModal({
   }, []);
 
   const getScale = (w: number, h: number, z: number) =>
-    (Math.min(w, h) / (WORLD_SIZE * 0.94)) * z;
+    (Math.min(w, h) / (WORLD_SIZE * 0.88)) * z;
 
   const clampPan = (v: number) => Math.max(-WORLD_HALF + 250, Math.min(WORLD_HALF - 250, v));
 
@@ -157,7 +158,7 @@ export function FullMapModal({
     const toScreenX = (wx: number) => w * 0.5 + (wx - panX) * scale;
     const toScreenY = (wz: number) => h * 0.5 + (wz - panZ) * scale;
 
-    ctx.fillStyle = '#090e14';
+    ctx.fillStyle = MAP_OCEAN_DEEP;
     ctx.fillRect(0, 0, w, h);
 
     // 1. Real baked terrain hillshade & meandering ocean/coastline
@@ -232,10 +233,7 @@ export function FullMapModal({
       ctx.stroke();
     }
 
-    // 5. Subtle world boundary border (12 × 12 km)
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(mapLeft, mapTop, mapPx, mapPx);
+    // 5. Seamless endless ocean — no artificial square box border
 
     // 6. Double-pass cased road network (culled to viewport for buttery panning)
     const minVisX = panX - (w * 0.5) / scale - 100;
@@ -379,6 +377,8 @@ export function FullMapModal({
       'mountains',
       'raceway',
       'villages',
+      'residential',
+      'highway',
       'forest',
       'beach',
     ]);
@@ -403,14 +403,7 @@ export function FullMapModal({
       const isMajor = MAJOR_IDS.has(d.id);
       if (!isSel && !isMajor && zoom < 1.65) continue;
 
-      const label =
-        isSel || zoom >= 2.3
-          ? d.name
-          : d.name.length > 18
-            ? d.name.split(' ')[0] === 'Büyük'
-              ? d.name.split(' ').slice(0, 2).join(' ')
-              : d.name.split(' ')[0]
-            : d.name;
+      const label = isSel || zoom >= 2.35 ? d.name : DISTRICT_SHORT_LABELS[d.id];
 
       const tw = ctx.measureText(label).width;
       const box = {
@@ -428,12 +421,12 @@ export function FullMapModal({
       if (collides) continue;
       placedBoxes.push(box);
 
-      ctx.fillStyle = 'rgba(9,14,20,0.72)';
+      ctx.fillStyle = isSel ? 'rgba(185,28,28,0.9)' : 'rgba(15,23,32,0.78)';
       ctx.beginPath();
       ctx.roundRect(box.x0 + 2, box.y0 + 1, box.x1 - box.x0 - 4, box.y1 - box.y0 - 2, 3);
       ctx.fill();
 
-      ctx.fillStyle = isSel ? '#ffffff' : isMajor ? '#e5e7eb' : '#cbd5e1';
+      ctx.fillStyle = '#ffffff';
       ctx.fillText(label, sx, sy - 0.5);
     }
 
@@ -571,10 +564,10 @@ export function FullMapModal({
   const selDistM = Math.round(Math.hypot(selTarget.x - hud.x, selTarget.z - hud.z));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-2 sm:p-5">
-      <div className="hud-panel-solid w-full max-w-6xl h-[92vh] rounded-md flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0d1117]">
+      <div className="w-full h-full flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-white/10 bg-[#0d1117] shrink-0">
           <div className="flex items-baseline gap-3 min-w-0">
             <h2 className="font-display text-base font-semibold tracking-wide text-white shrink-0">
               Harita
@@ -604,8 +597,8 @@ export function FullMapModal({
 
         {/* Body */}
         <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-          {/* Interactive Map Canvas */}
-          <div ref={wrapRef} className="relative flex-1 bg-[#090e14] min-h-[280px] overflow-hidden touch-none">
+          {/* Full-Bleed Interactive Map Canvas */}
+          <div ref={wrapRef} className="relative flex-1 bg-[#1b85b8] min-h-[280px] overflow-hidden touch-none">
             <canvas
               ref={canvasRef}
               onMouseDown={(e) => {

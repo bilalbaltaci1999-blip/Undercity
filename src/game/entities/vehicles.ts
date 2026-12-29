@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InputState, VEHICLE_SPECS, VehicleKind, VehicleSpec } from '../types';
-import { groundHeightAt } from '../world/terrain';
+import { groundHeightAt, roadDeckYAt } from '../world/terrain';
 import { WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
 
@@ -411,8 +411,10 @@ export class DrivableVehicle {
     this.x = nextX;
     this.z = nextZ;
 
-    // Ground height follow
-    const targetY = Math.max(WATER_LEVEL + 0.2, groundHeightAt(this.x, this.z)) + (onRoad ? 0.24 : 0);
+    // Ground & bridge deck height follow
+    const targetY = onRoad
+      ? roadDeckYAt(this.x, this.z) + 0.1
+      : Math.max(WATER_LEVEL + 0.2, groundHeightAt(this.x, this.z));
     this.y = THREE.MathUtils.damp(this.y, targetY, 16, dt);
 
     const isDrifting =

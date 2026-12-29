@@ -3,7 +3,7 @@ import { AABB2D, WorldPoint } from '../types';
 import { MaterialLibrary } from '../rendering/materials';
 import { INTERACTABLE_POIS, getDistrictAt } from './districts';
 import { RoadNetwork } from './roadNetwork';
-import { groundHeightAt, terrainColorAt } from './terrain';
+import { groundHeightAt, roadDeckYAt, terrainColorAt } from './terrain';
 import {
   WATER_LEVEL,
   WORLD_SIZE,
@@ -79,7 +79,7 @@ export class WorldManager {
     const seaGeo = new THREE.PlaneGeometry(WORLD_SIZE + 12000, WORLD_SIZE + 12000);
     seaGeo.rotateX(-Math.PI / 2);
     const sea = new THREE.Mesh(seaGeo, this.mats.waterMat);
-    sea.position.set(0, WATER_LEVEL, 4200);
+    sea.position.set(0, WATER_LEVEL, 0);
     this.root.add(sea);
   }
 
@@ -95,13 +95,13 @@ export class WorldManager {
     });
 
     const towers: Array<{ x: number; y: number; z: number; w: number; h: number; d: number }> = [];
-    for (let i = 0; i < 680; i++) {
-      const r = 350 + rng() * 3200;
+    for (let i = 0; i < 1050; i++) {
+      const r = 350 + rng() * 4950;
       const a = rng() * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       const d = getDistrictAt(x, z);
-      if (d.buildingDensity < 0.32) continue;
+      if (d.buildingDensity < 0.35) continue;
       const y = groundHeightAt(x, z);
       if (y < WATER_LEVEL + 1.0) continue;
       const h = d.minHeight + rng() * (d.maxHeight - d.minHeight) * 0.9;
@@ -271,8 +271,8 @@ export class WorldManager {
       if (len < 0.5) continue;
       const px = (-dz / len) * halfW;
       const pz = (dx / len) * halfW;
-      const ya = Math.max(WATER_LEVEL + 0.9, groundHeightAt(a.x, a.z)) + 0.55;
-      const yb = Math.max(WATER_LEVEL + 0.9, groundHeightAt(b.x, b.z)) + 0.55;
+      const ya = roadDeckYAt(a.x, a.z) + 0.42;
+      const yb = roadDeckYAt(b.x, b.z) + 0.42;
 
       verts.push(
         a.x + px, ya, a.z + pz,
