@@ -447,10 +447,10 @@ function makeBuildingVariant(
 }
 
 function addAirportLandmarks(group: THREE.Group, mats: MaterialLibrary, centerX: number, centerZ: number): void {
-  const towerX = -2650 - centerX;
-  const towerZ = 2010 - centerZ;
+  const towerX = -3320 - centerX;
+  const towerZ = -520 - centerZ;
   if (Math.abs(towerX) < CHUNK_SIZE * 0.65 && Math.abs(towerZ) < CHUNK_SIZE * 0.65) {
-    const wy = groundHeightAt(-2650, 2010);
+    const wy = groundHeightAt(-3320, -520);
     const tower = new THREE.Group();
     tower.position.set(towerX, wy, towerZ);
 
@@ -489,9 +489,9 @@ function addSpecialDistrictLandmarks(
   centerX: number,
   centerZ: number
 ): void {
-  // 1. Marina Piers, Boats & Yellow Gantry Cranes at (1750, 2850..3080)
-  const marinaLx = 1750 - centerX;
-  const marinaLz = 2940 - centerZ;
+  // 1. SW Harbor Piers, Boats & Yellow Gantry Cranes at (-2650, 2660)
+  const marinaLx = -2650 - centerX;
+  const marinaLz = 2660 - centerZ;
   if (Math.abs(marinaLx) < CHUNK_SIZE * 0.7 && Math.abs(marinaLz) < CHUNK_SIZE * 0.7) {
     const deckY = 0.6;
     for (let i = -1; i <= 1; i++) {
@@ -527,9 +527,9 @@ function addSpecialDistrictLandmarks(
     }
   }
 
-  // 2. Raceway Start/Finish Gantry Arch & Grandstand at (3550, -970)
-  const archWorldX = 3550;
-  const archWorldZ = -970;
+  // 2. Raceway Start/Finish Gantry Arch & Grandstand at (3610, -35)
+  const archWorldX = 3610;
+  const archWorldZ = -35;
   const ax = archWorldX - centerX;
   const az = archWorldZ - centerZ;
   if (Math.abs(ax) < CHUNK_SIZE * 0.65 && Math.abs(az) < CHUNK_SIZE * 0.65) {
@@ -560,27 +560,7 @@ function addSpecialDistrictLandmarks(
     group.add(arch);
   }
 
-  // 3. Central Grand Park Pond & Fountain at (0, -1350)
-  const pondLx = 0 - centerX;
-  const pondLz = -1350 - centerZ;
-  if (Math.abs(pondLx) < CHUNK_SIZE * 0.65 && Math.abs(pondLz) < CHUNK_SIZE * 0.65) {
-    const wy = groundHeightAt(0, -1350);
-    const basinGeo = new THREE.CylinderGeometry(42, 44, 0.7, 28);
-    const waterGeo = new THREE.CylinderGeometry(39.5, 39.5, 0.5, 28);
-    const plinthGeo = new THREE.CylinderGeometry(3.5, 5.2, 3.2, 16);
-    const crownGeo = new THREE.CylinderGeometry(6.5, 2.8, 0.9, 16);
-    geometries.push(basinGeo, waterGeo, plinthGeo, crownGeo);
-
-    const basin = new THREE.Mesh(basinGeo, mats.concreteDarkMat);
-    basin.position.set(pondLx, wy + 0.15, pondLz);
-    const water = new THREE.Mesh(waterGeo, mats.waterMat);
-    water.position.set(pondLx, wy + 0.34, pondLz);
-    const plinth = new THREE.Mesh(plinthGeo, mats.metalTrimMat);
-    plinth.position.set(pondLx, wy + 1.8, pondLz);
-    const crown = new THREE.Mesh(crownGeo, mats.kerbWhiteMat);
-    crown.position.set(pondLx, wy + 3.6, pondLz);
-    group.add(basin, water, plinth, crown);
-  }
+  // 3. Natural Crater Lake exists in terrain.ts at (0, -3320); skip legacy downtown pond
 
   // 4. Downtown Central Obelisk Monument at (0, -28)
   const monLx = 0 - centerX;
@@ -604,11 +584,11 @@ function addSpecialDistrictLandmarks(
     group.add(mon);
   }
 
-  // 5. UNDERCITY Stadium / Arena at (-1450, 1280)
-  const stdLx = -1450 - centerX;
-  const stdLz = 1280 - centerZ;
+  // 5. UNDERCITY Stadium / Arena at (-950, 1250)
+  const stdLx = -950 - centerX;
+  const stdLz = 1250 - centerZ;
   if (Math.abs(stdLx) < CHUNK_SIZE * 0.7 && Math.abs(stdLz) < CHUNK_SIZE * 0.7) {
-    const wy = groundHeightAt(-1450, 1280);
+    const wy = groundHeightAt(-950, 1250);
     const std = new THREE.Group();
     std.position.set(stdLx, wy, stdLz);
 
@@ -650,11 +630,11 @@ function addSpecialDistrictLandmarks(
     group.add(std);
   }
 
-  // 6. Coastal Lighthouse at (-1180, 2900)
-  const lhLx = -1180 - centerX;
-  const lhLz = 2900 - centerZ;
+  // 6. Coastal Lighthouse on SE Beach Islet at (3650, 3180)
+  const lhLx = 3650 - centerX;
+  const lhLz = 3180 - centerZ;
   if (Math.abs(lhLx) < CHUNK_SIZE * 0.65 && Math.abs(lhLz) < CHUNK_SIZE * 0.65) {
-    const wy = Math.max(WATER_LEVEL + 0.5, groundHeightAt(-1180, 2900));
+    const wy = Math.max(WATER_LEVEL + 0.5, groundHeightAt(3650, 3180));
     const lh = new THREE.Group();
     lh.position.set(lhLx, wy - 0.5, lhLz);
     const deck = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
@@ -772,11 +752,12 @@ export function computeChunkBuildingLots(
       // Skip ocean, steep peaks, and special landmark clearzones
       const wy = groundHeightAt(wx, wz);
       if (wy < WATER_LEVEL + 1.0 || wy > 52) continue;
-      if (Math.hypot(wx, wz + 1350) < 280) continue; // Grand Park green space
-      if (Math.hypot(wx - 3550, wz + 1250) < 540) continue; // Raceway track area
-      if (Math.hypot(wx + 1450, wz - 1280) < 165) continue; // Stadium arena
-      if (Math.hypot(wx + 1180, wz - 2900) < 52) continue; // Lighthouse headland
-      if (Math.abs(wx + 2900) < 820 && Math.abs(wz - 2240) < 130) continue; // Runway clearzone
+      if (Math.hypot(wx, wz + 3320) < 480) continue; // Crater Lake clearzone
+      if (Math.hypot((wx - 3750) * 0.9, wz + 380) < 760) continue; // Raceway track area
+      if (Math.hypot(wx + 950, wz - 1250) < 165) continue; // Stadium arena
+      if (Math.hypot(wx - 3650, wz - 3180) < 52) continue; // Lighthouse islet
+      if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // Twin-runway Airport clearzone
+      if (Math.hypot(wx + 2650, wz - 2660) < 180) continue; // SW Harbor piers clearzone
       if (Math.hypot(wx, wz + 12) < 52) continue; // Spawn plaza + obelisk monument
 
       const bw =
@@ -1247,7 +1228,8 @@ export function buildChunk(
     const wz = center.z + lz;
     const wy = groundHeightAt(wx, wz);
     if (wy < WATER_LEVEL + 0.9 || wy > 74) continue;
-    if (Math.abs(wx + 2850) < 820 && Math.abs(wz - 2240) < 160) continue; // runway
+    if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // twin-runway airport
+    if (Math.hypot((wx - 3750) * 0.9, wz + 380) < 700) continue; // raceway tarmac
     if (roads.isPointOnRoad(wx, wz, 5.5)) continue;
 
     // Skip inside any building collider
@@ -1326,7 +1308,7 @@ export function buildChunk(
       const wy = groundHeightAt(wx, wz);
       if (wy < WATER_LEVEL + 0.5 || wy > 4.5) continue;
       if (roads.isPointOnRoad(wx, wz, 8)) continue;
-      if (Math.hypot(wx - 1750, wz - 2900) < 420) continue; // keep marina clear
+      if (Math.hypot(wx + 2580, wz - 2240) < 520) continue; // keep SW harbor clear
 
       if (rng() > 0.25) {
         umbrellaTransforms.push({

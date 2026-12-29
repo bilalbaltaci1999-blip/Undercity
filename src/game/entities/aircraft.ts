@@ -71,10 +71,10 @@ export class AerialTrafficSystem {
     this.heli.rotation.x = 0.08;
     this.heliRotor.rotation.y += dt * 22;
 
-    // Jet sweeps across high-altitude approach path passing over the airport runway
+    // Jet sweeps across high-altitude approach path passing over the west twin-runway airport
     const progress = ((this.time * 0.032) % 1) * 2 - 1; // -1..1
-    const jx = -2850 + progress * 4800;
-    const jz = 2240;
+    const jx = -3580 + progress * 4800;
+    const jz = -520;
     const jy = 340 + Math.abs(progress) * 140;
     this.jet.position.set(jx, jy, jz);
     this.jet.rotation.y = Math.PI * 0.5;

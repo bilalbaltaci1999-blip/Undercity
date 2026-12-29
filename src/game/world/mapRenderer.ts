@@ -1,20 +1,18 @@
 import { RoadSegment } from '../types';
 import { computeChunkBuildingLots } from './chunkBuilder';
 import { RoadNetwork } from './roadNetwork';
-import { coastZAt, desertFactorAt, groundHeightAt } from './terrain';
-import { CHUNK_GRID, WATER_LEVEL, WORLD_HALF, WORLD_SIZE } from './worldConfig';
+import { desertFactorAt, groundHeightAt } from './terrain';
+import { CHUNK_GRID, WATER_LEVEL, WORLD_HALF, WORLD_SIZE, fbm2D } from './worldConfig';
 
 export const MAP_TERRAIN_SIZE = 768;
 export const MAP_BUILDINGS_SIZE = 1024;
 
-export const MAP_OCEAN_DEEP = '#1b85b8';
+export const MAP_OCEAN_DEEP = '#0a3352';
 
 /**
- * Pre-rendered real world cartographic atlas baked directly from UNDERCITY's
- * live terrain heightfield, straits, lakes, desert mesas, landmarks, and
- * deterministic building generator.
- * Designed in a bright, crisp, high-legibility GTA-style atlas palette
- * while remaining 100% original to UNDERCITY.
+ * High-resolution photorealistic satellite-style atlas baked directly from
+ * UNDERCITY's live 12 × 12 km terrain heightfield, river, harbor bay, crater lake,
+ * golden desert canyon, landmarks, and real 3D building generator.
  */
 export class CityMapAtlas {
   public readonly terrainCanvas: HTMLCanvasElement;
@@ -57,125 +55,103 @@ export class CityMapAtlas {
       for (let px = 0; px < size; px++) {
         const wx = -WORLD_HALF + (px + 0.5) * cellWorld;
         const h = heights[row + px];
-        const coastZ = coastZAt(wx);
 
-        let r = 27;
-        let g = 133;
-        let b = 184;
+        let r = 10;
+        let g = 51;
+        let b = 82;
 
-        if (h < WATER_LEVEL + 0.15) {
-          // Vivid turquoise bathymetry with bright shallow coastal shelf glow
-          const depth = Math.min(1, Math.max(0, (WATER_LEVEL - h) / 7.5));
-          r = 56 - depth * 32;
-          g = 178 - depth * 52;
-          b = 224 - depth * 44;
+        if (h < WATER_LEVEL + 0.14) {
+          // Deep navy ocean -> vibrant turquoise coastal shelf -> foamy white shoreline surf
+          const depth = Math.min(1, Math.max(0, (WATER_LEVEL - h) / 8.5));
+          const seaGrain = (fbm2D(wx, wz, 520, 2, 7) - 0.5) * 10;
+          r = 46 - depth * 36 + seaGrain * 0.4;
+          g = 158 - depth * 108 + seaGrain * 0.7;
+          b = 186 - depth * 102 + seaGrain * 0.9;
 
-          // Bright shallow coastal shelf halo
-          if (h > WATER_LEVEL - 0.65) {
-            r += 48;
-            g += 36;
-            b += 18;
-          } else if (h > WATER_LEVEL - 1.55) {
-            r += 18;
-            g += 16;
-            b += 8;
+          // Bright shallow reef turquoise halo
+          if (h > WATER_LEVEL - 1.25) {
+            const shelf = 1 - Math.max(0, (WATER_LEVEL - h) / 1.25);
+            r += shelf * 46;
+            g += shelf * 56;
+            b += shelf * 36;
+          }
+          // Crisp surf foam right along beaches, river edges & islets
+          if (h > WATER_LEVEL - 0.22) {
+            r += 75;
+            g += 62;
+            b += 54;
           }
         } else {
-          // Crisp NW directional hillshade for sculpted ridges & canyons
+          // Strong NW directional hillshade for realistic aerial satellite depth
           const hx = heights[row + Math.min(size - 1, px + 1)];
           const hz = heights[rowDown + px];
           const slopeX = (h - hx) / cellWorld;
           const slopeZ = (h - hz) / cellWorld;
-          const shade = Math.max(0.68, Math.min(1.24, 0.98 + (slopeX * 0.7 + slopeZ * 0.58) * 1.45));
+          const shade = Math.max(0.46, Math.min(1.42, 0.98 + (slopeX * 0.85 + slopeZ * 0.72) * 2.15));
 
+          // Fine satellite foliage/rock micro-texture
+          const grain = fbm2D(wx, wz, 220, 2, 149) - 0.5;
+          const macroTex = fbm2D(wx, wz, 780, 2, 233) - 0.5;
           const desert = desertFactorAt(wx, wz);
-          const distCenter = Math.hypot(wx, wz);
-          const inPark = Math.hypot(wx, wz + 1400) < 550;
-          const inAirport = Math.abs(wx + 2900) < 900 && Math.abs(wz - 2200) < 580;
-          const inRace = Math.hypot(wx - 3550, wz + 1250) < 620;
-          const inIndustrial =
-            Math.hypot(wx - 2240, wz - 1450) < 760 || Math.hypot(wx - 2680, wz + 320) < 740;
-          const inBatikent = Math.hypot(wx + 4050, wz + 420) < 920;
-          const inEastIsland = Math.hypot(wx - 4350, wz - 1420) < 740;
-          const inDesertTown = Math.hypot(wx - 2450, wz + 4050) < 480;
-          const inBeach = wz > coastZ - 245 && h < 3.4;
 
-          if (inBeach) {
-            // Warm sunlit beach sand
-            r = 224;
-            g = 210;
-            b = 152;
-          } else if (h > 92) {
-            // High alpine rocky grey ridges
-            r = 148;
-            g = 152;
-            b = 156;
-          } else if (h > 54) {
-            // Alpine treeline transition
-            r = 112;
-            g = 128;
-            b = 98;
-          } else if (inPark) {
-            // Lush emerald Central Park
-            r = 112;
-            g = 160;
-            b = 88;
+          const inAirport = wx > -4680 && wx < -2520 && wz > -1120 && wz < 160;
+          const inPort = wx > -3280 && wx < -2020 && wz > 1880 && wz < 2680;
+          const inLogistics = Math.hypot(wx - 3250, wz - 1380) < 880;
+          const inMetro = Math.hypot(wx, wz + 40) < 1680;
+          const inWestTown = Math.hypot(wx + 3650, wz - 980) < 560;
+          const inRace = Math.hypot((wx - 3750) * 0.9, wz + 380) < 820;
+
+          if (h < 1.95 && !inPort && !inAirport) {
+            // Warm golden sunlit coastal beach sand
+            r = 214 + grain * 18;
+            g = 198 + grain * 14;
+            b = 144 + grain * 12;
+          } else if (desert > 0.16) {
+            // Sun-baked NE terracotta sandstone canyon & mesa ridges
+            const strata = Math.sin(h * 0.36) * 14;
+            r = 198 + strata + grain * 24;
+            g = 146 + strata * 0.7 + grain * 20;
+            b = 96 + strata * 0.4 + grain * 14;
           } else if (inAirport) {
-            // Crisp airport concrete & grass complex
-            r = 154;
-            g = 162;
-            b = 166;
+            // Crisp airport infield olive grass & slate tarmac ground
+            r = 120 + grain * 12;
+            g = 132 + grain * 12;
+            b = 104 + grain * 8;
+          } else if (inPort) {
+            // Industrial dockyard concrete slab
+            r = 136 + grain * 14;
+            g = 140 + grain * 14;
+            b = 142 + grain * 12;
           } else if (inRace) {
-            // Raceway bright manicured turf
-            r = 124;
-            g = 158;
-            b = 94;
-          } else if (inIndustrial) {
-            // Warm industrial concrete yard
-            r = 166;
-            g = 163;
-            b = 156;
-          } else if (inDesertTown) {
-            // Kızılkent dusty town pad
-            r = 192;
-            g = 176;
-            b = 136;
-          } else if (distCenter < 2280 || inBatikent || inEastIsland) {
-            // Solid crisp urban block ground (reads cleanly like a GTA city map!)
-            r = 186;
-            g = 191;
-            b = 196;
-          } else if (desert > 0.25) {
-            // Golden sandstone / ochre NE canyon & mesa strata
-            const strata = (Math.sin(h * 0.42) * 0.5 + 0.5) * 14;
-            r = 202 + strata * 0.8;
-            g = 174 + strata * 0.6;
-            b = 112;
-          } else if (h > 18) {
-            // Lush forest hills
-            r = 116;
-            g = 150;
-            b = 82;
+            // Manicured raceway infield grass & gravel
+            r = 102 + grain * 18;
+            g = 128 + grain * 20;
+            b = 76 + grain * 12;
+          } else if (inLogistics || inMetro || inWestTown) {
+            // Cohesive sunlit urban block concrete/asphalt pad
+            r = 136 + grain * 16;
+            g = 138 + grain * 16;
+            b = 136 + grain * 16;
+          } else if (h > 84) {
+            // Dark rocky alpine mountain peaks
+            r = 112 + grain * 26;
+            g = 112 + grain * 22;
+            b = 104 + grain * 18;
+          } else if (h > 36) {
+            // Rugged forested dark olive mountain ridges
+            r = 66 + macroTex * 22 + grain * 24;
+            g = 90 + macroTex * 26 + grain * 26;
+            b = 54 + macroTex * 12 + grain * 14;
           } else {
-            // Sunny olive-green coastal lowlands & meadows
-            r = 150;
-            g = 178;
-            b = 104;
+            // Deep pine forest & textured coastal meadows
+            r = 68 + macroTex * 28 + grain * 26;
+            g = 108 + macroTex * 32 + grain * 28;
+            b = 48 + macroTex * 14 + grain * 14;
           }
 
           r *= shade;
           g *= shade;
           b *= shade;
-
-          // Subtle topographic contour rings in mountains & canyon mesas
-          if (h > 16) {
-            const mod = h % 16;
-            if (mod < 1.15) {
-              r -= 14;
-              g -= 12;
-              b -= 10;
-            }
-          }
         }
 
         const idx = (py * size + px) * 4;
@@ -202,66 +178,51 @@ export class CityMapAtlas {
     const toPy = (wz: number) => ((wz + WORLD_HALF) / WORLD_SIZE) * size;
     const pxPerM = size / WORLD_SIZE;
 
-    // 1. Landmarks base geometry
-    // Grand Park pond & fountain
-    ctx.fillStyle = '#38a6d6';
-    ctx.beginPath();
-    ctx.arc(toPx(0), toPy(-1350), Math.max(3, 44 * pxPerM), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#d1d5db';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    // 1. Airport concrete apron, terminal blocks & taxiway shoulders
+    ctx.fillStyle = '#a2a7ad';
+    ctx.fillRect(toPx(-4520), toPy(-640), 1860 * pxPerM, 240 * pxPerM);
+    ctx.fillStyle = '#717882';
+    ctx.fillRect(toPx(-4120), toPy(-570), 760 * pxPerM, 95 * pxPerM);
 
-    // Marina wooden piers
-    ctx.fillStyle = '#9a7a54';
-    for (let i = -1; i <= 1; i++) {
-      const px = toPx(1750 + i * 76 - 5);
-      const py = toPy(2940 - 23);
-      ctx.fillRect(px, py, Math.max(1.8, 10 * pxPerM), Math.max(7, 130 * pxPerM));
+    // 2. Port concrete container yards & colorful shipping container stacks (SW LİMAN)
+    ctx.fillStyle = '#8b929a';
+    ctx.fillRect(toPx(-3260), toPy(1920), 1210 * pxPerM, 720 * pxPerM);
+    const cColors = ['#b91c1c', '#1d4ed8', '#d97706', '#0f766e', '#e5e7eb'];
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 7; col++) {
+        ctx.fillStyle = cColors[(row * 3 + col) % cColors.length];
+        ctx.fillRect(
+          toPx(-3160 + col * 135),
+          toPy(2060 + row * 120),
+          Math.max(2, 75 * pxPerM),
+          Math.max(1.2, 22 * pxPerM)
+        );
+      }
     }
 
-    // Airport apron concrete pad
-    ctx.fillStyle = '#cfd5dc';
-    ctx.fillRect(toPx(-3700), toPy(1950), 1650 * pxPerM, 360 * pxPerM);
+    // 3. Raceway infield grandstand & red/white pit strip
+    ctx.fillStyle = '#d1d5db';
+    ctx.fillRect(toPx(3650), toPy(-110), Math.max(4, 210 * pxPerM), Math.max(2, 48 * pxPerM));
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(toPx(3740), toPy(-50), Math.max(3, 45 * pxPerM), Math.max(1.5, 16 * pxPerM));
 
-    // UNDERCITY Stadium oval & lush pitch
+    // 4. UNDERCITY Stadium oval & lush pitch inside Downtown
     ctx.save();
-    ctx.translate(toPx(-1450), toPy(1280));
-    ctx.fillStyle = '#94a3b8';
+    ctx.translate(toPx(-950), toPy(1250));
+    ctx.fillStyle = '#b4bcc4';
     ctx.beginPath();
-    ctx.ellipse(0, 0, Math.max(6, 102 * pxPerM), Math.max(8, 126 * pxPerM), 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, Math.max(6, 110 * pxPerM), Math.max(8, 134 * pxPerM), 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#64748b';
+    ctx.strokeStyle = '#475569';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#3c8c4c';
+    ctx.fillStyle = '#2d7a42';
     ctx.beginPath();
-    ctx.ellipse(0, 0, Math.max(4, 48 * pxPerM), Math.max(5, 68 * pxPerM), 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, Math.max(4, 52 * pxPerM), Math.max(5, 72 * pxPerM), 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Raceway grandstand & start/finish strip
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillRect(toPx(3550 - 39), toPy(-970 - 36), Math.max(3, 78 * pxPerM), Math.max(1.5, 16 * pxPerM));
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(toPx(3550 - 14), toPy(-970 - 3), Math.max(3, 28 * pxPerM), Math.max(1.5, 6 * pxPerM));
-
-    // Downtown Obelisk plaza
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(toPx(-16), toPy(-44), Math.max(2, 32 * pxPerM), Math.max(2, 32 * pxPerM));
-
-    // Coastal Lighthouse pier
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(toPx(-1180), toPy(2900), Math.max(2.6, 19 * pxPerM), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.arc(toPx(-1180), toPy(2900), Math.max(1.5, 9 * pxPerM), 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2. Real deterministic building footprints matching 3D chunkBuilder exactly!
-    // Solid mid-slate blocks with crisp architectural shadow edges (no noisy dark dots!)
+    // 5. Real deterministic 3D building footprints with strong aerial shadow relief
     let count = 0;
     for (let cx = 0; cx < CHUNK_GRID; cx++) {
       for (let cz = 0; cz < CHUNK_GRID; cz++) {
@@ -270,26 +231,31 @@ export class CityMapAtlas {
           const lot = lots[i];
           const sx = toPx(lot.wx);
           const sy = toPy(lot.wz);
-          const rw = Math.max(1.8, lot.w * pxPerM * 1.12);
-          const rd = Math.max(1.8, lot.d * pxPerM * 1.12);
+          const rw = Math.max(1.9, lot.w * pxPerM * 1.15);
+          const rd = Math.max(1.9, lot.d * pxPerM * 1.15);
 
-          // Crisp architectural roof color graded by zone & height
-          let fill = '#8b929a';
-          if (lot.zone === 'highrise' || lot.h >= 90) fill = '#636c77';
-          else if (lot.zone === 'core' || lot.h >= 55) fill = '#727b86';
-          else if (lot.zone === 'commercial' || lot.zone === 'mall') fill = '#7e8690';
-          else if (lot.zone === 'industrial' || lot.zone === 'logistics') fill = '#898276';
-          else if (lot.zone === 'oldtown') fill = '#9b8370';
-          else if (lot.zone === 'villa') fill = '#9aa195';
-          else if (lot.zone === 'nightlife' || lot.zone === 'dealership' || lot.zone === 'tuning') fill = '#8d7378';
-
+          // Cast shadow offset scaled subtly by height (skyscrapers cast deeper aerial shadows!)
+          const sh = Math.min(2.6, 0.7 + lot.h * 0.012);
           ctx.save();
           ctx.translate(sx, sy);
           ctx.rotate(-lot.rotY);
-          ctx.fillStyle = 'rgba(40, 46, 54, 0.34)';
-          ctx.fillRect(-rw * 0.5 + 0.7, -rd * 0.5 + 0.7, rw, rd);
+          ctx.fillStyle = 'rgba(18, 24, 30, 0.56)';
+          ctx.fillRect(-rw * 0.5 + sh, -rd * 0.5 + sh, rw, rd);
+
+          let fill = '#a4abb3';
+          if (lot.zone === 'highrise' || lot.h >= 95) fill = '#768392';
+          else if (lot.zone === 'core' || lot.h >= 55) fill = '#8c97a3';
+          else if (lot.zone === 'commercial' || lot.zone === 'mall') fill = '#9aa3ad';
+          else if (lot.zone === 'industrial' || lot.zone === 'logistics' || lot.zone === 'marina') fill = '#b0a99f';
+          else if (lot.zone === 'oldtown') fill = '#b59982';
+          else if (lot.zone === 'villa') fill = '#c8c4b8';
+          else if (lot.zone === 'nightlife' || lot.zone === 'dealership' || lot.zone === 'tuning') fill = '#a6878e';
+
           ctx.fillStyle = fill;
           ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+          // Tiny crisp sunlit roof edge highlight
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, Math.max(0.6, rd * 0.28));
           ctx.restore();
           count++;
         }
@@ -311,7 +277,15 @@ export function drawRoadSegmentCased(
   pass: 'casing' | 'fill'
 ): void {
   const baseW = Math.max(
-    s.kind === 'runway' ? 4.2 : s.kind === 'highway' ? 2.8 : s.kind === 'arterial' || s.kind === 'coastal' ? 1.85 : s.kind === 'mountain' ? 1.4 : 1.05,
+    s.kind === 'runway'
+      ? 4.8
+      : s.kind === 'highway'
+        ? 3.0
+        : s.kind === 'arterial' || s.kind === 'coastal'
+          ? 2.0
+          : s.kind === 'mountain'
+            ? 1.5
+            : 1.1,
     s.width * scale
   );
 
@@ -324,24 +298,24 @@ export function drawRoadSegmentCased(
     ctx.lineWidth = baseW + (s.kind === 'highway' ? 2.4 : 1.3);
     ctx.strokeStyle =
       s.kind === 'mountain'
-        ? 'rgba(82, 72, 54, 0.72)'
-        : 'rgba(72, 82, 94, 0.62)';
+        ? 'rgba(54, 48, 38, 0.72)'
+        : 'rgba(36, 42, 50, 0.78)';
   } else {
     ctx.lineWidth = baseW;
     ctx.strokeStyle =
       s.kind === 'highway'
-        ? '#ffffff'
+        ? '#cdd2d8'
         : s.kind === 'runway'
-          ? '#d6dce3'
+          ? '#6e7680'
           : s.kind === 'race'
-            ? '#dc2626'
+            ? '#c94a38'
             : s.kind === 'coastal'
-              ? '#fefcf3'
+              ? '#dcd6c4'
               : s.kind === 'mountain'
-                ? '#e6d8b8'
+                ? '#c8bfa8'
                 : s.kind === 'arterial'
-                  ? '#f5f7f9'
-                  : '#e8ecf0';
+                  ? '#babfc7'
+                  : '#a3a8b0';
   }
   ctx.stroke();
 }

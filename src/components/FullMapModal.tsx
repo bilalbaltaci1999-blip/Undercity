@@ -1,17 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Navigation,
+  Building2,
   Compass,
-  X,
-  Minus,
-  Plus,
   Crosshair,
-  Search,
+  Flag,
   Layers,
   Maximize2,
+  Minus,
+  Mountain,
+  Navigation,
+  Package,
+  PanelRight,
+  Plane,
+  Plus,
+  Search,
+  Ship,
+  Trees,
+  Umbrella,
+  X,
 } from 'lucide-react';
 import { DistrictDef, HudSnapshot, InteractablePOI } from '../game/types';
-import { DISTRICTS, DISTRICT_SHORT_LABELS, INTERACTABLE_POIS, getDistrictAt } from '../game/world/districts';
+import {
+  DISTRICTS,
+  DISTRICT_SHORT_LABELS,
+  INTERACTABLE_POIS,
+  MAP_FEATURE_BADGES,
+  MapFeatureBadge,
+  getDistrictAt,
+} from '../game/world/districts';
 import {
   CityMapAtlas,
   MAP_BUILDINGS_SIZE,
@@ -46,6 +62,28 @@ const POI_META: Record<InteractablePOI['kind'], { short: string; color: string }
   marina: { short: 'L', color: '#38bdf8' },
 };
 
+function BadgeIcon({ icon }: { icon: MapFeatureBadge['icon'] }) {
+  const cls = 'w-3.5 h-3.5 text-white shrink-0';
+  switch (icon) {
+    case 'plane':
+      return <Plane className={cls} />;
+    case 'mountain':
+      return <Mountain className={cls} />;
+    case 'tree':
+      return <Trees className={cls} />;
+    case 'flag':
+      return <Flag className={cls} />;
+    case 'package':
+      return <Package className={cls} />;
+    case 'ship':
+      return <Ship className={cls} />;
+    case 'building':
+      return <Building2 className={cls} />;
+    case 'umbrella':
+      return <Umbrella className={cls} />;
+  }
+}
+
 const MIN_ZOOM = 0.85;
 const MAX_ZOOM = 9.0;
 
@@ -62,18 +100,17 @@ export function FullMapModal({
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const [canvasDims, setCanvasDims] = useState({ w: 960, h: 640 });
-  const [zoom, setZoom] = useState(1.12);
-  const [panX, setPanX] = useState(hud.x * 0.35);
-  const [panZ, setPanZ] = useState(hud.z * 0.35);
+  const [zoom, setZoom] = useState(1.0);
+  const [panX, setPanX] = useState(0);
+  const [panZ, setPanZ] = useState(-160);
   const [selected, setSelected] = useState<Selection>({
     kind: 'district',
     item: DISTRICTS.find((d) => d.id === hud.districtId) ?? DISTRICTS[0],
   });
-  const [cursorWorld, setCursorWorld] = useState<{ x: number; z: number } | null>(null);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'districts' | 'pois'>('districts');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [showBuildings, setShowBuildings] = useState(true);
-  const [showZones, setShowZones] = useState(false);
   const [showPois, setShowPois] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -88,7 +125,6 @@ export function FullMapModal({
     pinchDist: number | null;
   }>({ down: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0, pinchDist: null });
 
-  // Resize canvas to exact wrapper container size so pixels are 1:1 razor sharp
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -104,25 +140,44 @@ export function FullMapModal({
     return () => ro.disconnect();
   }, []);
 
+  // Frame the entire organic island cleanly across any phone, tablet or desktop viewport
   const getScale = (w: number, h: number, z: number) =>
-    (Math.min(w, h) / (WORLD_SIZE * 0.88)) * z;
+    Math.min(w / (WORLD_SIZE * 0.94), h / (WORLD_SIZE * 0.8)) * z;
 
   const clampPan = (v: number) => Math.max(-WORLD_HALF + 250, Math.min(WORLD_HALF - 250, v));
 
-  // Scale bar length in clean metric increments
-  const scaleBarInfo = useMemo(() => {
-    const pxPerM = getScale(canvasDims.w, canvasDims.h, zoom);
-    const candidates = [5000, 2000, 1000, 500, 250, 100];
+  const scale = getScale(canvasDims.w, canvasDims.h, zoom);
+  const toScreenX = (wx: number) => canvasDims.w * 0.5 + (wx - panX) * scale;
+  const toScreenY = (wz: number) => canvasDims.h * 0.5 + (wz - panZ) * scale;
+
+  // Graduated metric scale bar matching screenshot (0  1  2   5 km)
+  const scaleTicks = useMemo(() => {
+    const maxPx = 5000 * scale;
+    if (maxPx >= 95 && maxPx <= 320) {
+      return { totalPx: maxPx, labels: [{ m: 0, text: '0' }, { m: 1000, text: '1' }, { m: 2000, text: '2' }, { m: 5000, text: '5 km' }] };
+    }
+    const candidates = [5000, 2000, 1000, 500, 250];
     for (const meters of candidates) {
-      const px = meters * pxPerM;
-      if (px >= 56 && px <= 135) {
-        return { px, label: meters >= 1000 ? `${meters / 1000} km` : `${meters} m` };
+      const px = meters * scale;
+      if (px >= 70 && px <= 220) {
+        return {
+          totalPx: px,
+          labels: [
+            { m: 0, text: '0' },
+            { m: meters, text: meters >= 1000 ? `${meters / 1000} km` : `${meters} m` },
+          ],
+        };
       }
     }
-    return { px: 80, label: `${Math.round(80 / Math.max(0.001, pxPerM))} m` };
-  }, [canvasDims.w, canvasDims.h, zoom]);
+    return {
+      totalPx: 100,
+      labels: [
+        { m: 0, text: '0' },
+        { m: Math.round(100 / Math.max(0.001, scale)), text: `${Math.round(100 / Math.max(0.001, scale))} m` },
+      ],
+    };
+  }, [scale]);
 
-  // Filtered district & POI lists
   const filteredDistricts = useMemo(() => {
     const q = query.trim().toLowerCase();
     return DISTRICTS.filter(
@@ -139,7 +194,7 @@ export function FullMapModal({
     );
   }, [query, hud.x, hud.z]);
 
-  // Main high-DPI real city map render pass
+  // Main high-DPI satellite island canvas pass
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !roads) return;
@@ -154,18 +209,19 @@ export function FullMapModal({
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const scale = getScale(w, h, zoom);
-    const toScreenX = (wx: number) => w * 0.5 + (wx - panX) * scale;
-    const toScreenY = (wz: number) => h * 0.5 + (wz - panZ) * scale;
+    const curScale = getScale(w, h, zoom);
+    const sxFn = (wx: number) => w * 0.5 + (wx - panX) * curScale;
+    const syFn = (wz: number) => h * 0.5 + (wz - panZ) * curScale;
 
+    // Seamless deep oceanic navy backdrop
     ctx.fillStyle = MAP_OCEAN_DEEP;
     ctx.fillRect(0, 0, w, h);
 
-    // 1. Real baked terrain hillshade & meandering ocean/coastline
-    const mapLeft = toScreenX(-WORLD_HALF);
-    const mapTop = toScreenY(-WORLD_HALF);
-    const mapPx = WORLD_SIZE * scale;
+    const mapLeft = sxFn(-WORLD_HALF);
+    const mapTop = syFn(-WORLD_HALF);
+    const mapPx = WORLD_SIZE * curScale;
 
+    // 1. Baked satellite terrain heightfield + surf foam + desert canyons
     if (atlas) {
       ctx.drawImage(
         atlas.terrainCanvas,
@@ -180,29 +236,29 @@ export function FullMapModal({
       );
     }
 
-    // 2. Subtle 1 km coordinate grid
+    // 2. Optional 1 km coordinate grid
     if (showGrid) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.065)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
       for (let g = -WORLD_HALF; g <= WORLD_HALF; g += 1000) {
-        const gx = toScreenX(g);
-        const gy = toScreenY(g);
+        const gx = sxFn(g);
+        const gy = syFn(g);
         if (gx >= 0 && gx <= w) {
           ctx.beginPath();
-          ctx.moveTo(gx, Math.max(0, mapTop));
-          ctx.lineTo(gx, Math.min(h, mapTop + mapPx));
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, h);
           ctx.stroke();
         }
         if (gy >= 0 && gy <= h) {
           ctx.beginPath();
-          ctx.moveTo(Math.max(0, mapLeft), gy);
-          ctx.lineTo(Math.min(w, mapLeft + mapPx), gy);
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
           ctx.stroke();
         }
       }
     }
 
-    // 3. Real deterministic 3D building footprints & landmarks
+    // 3. Baked airport aprons, container port yards & shadow-extruded buildings
     if (atlas && showBuildings) {
       ctx.drawImage(
         atlas.buildingsCanvas,
@@ -217,88 +273,50 @@ export function FullMapModal({
       );
     }
 
-    // 4. Optional District Zone rings (only selected district ring shown by default for a calm map)
-    for (const d of DISTRICTS) {
-      const isSel = selected.kind === 'district' && selected.item.id === d.id;
-      if (!showZones && !isSel) continue;
-      const sx = toScreenX(d.x);
-      const sy = toScreenY(d.z);
-      const r = Math.max(12, d.radius * scale);
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.fillStyle = isSel ? 'rgba(220,38,38,0.12)' : 'rgba(255,255,255,0.02)';
-      ctx.fill();
-      ctx.lineWidth = isSel ? 1.5 : 0.75;
-      ctx.strokeStyle = isSel ? 'rgba(239,68,68,0.8)' : 'rgba(255,255,255,0.1)';
-      ctx.stroke();
-    }
-
-    // 5. Seamless endless ocean — no artificial square box border
-
-    // 6. Double-pass cased road network (culled to viewport for buttery panning)
-    const minVisX = panX - (w * 0.5) / scale - 100;
-    const maxVisX = panX + (w * 0.5) / scale + 100;
-    const minVisZ = panZ - (h * 0.5) / scale - 100;
-    const maxVisZ = panZ + (h * 0.5) / scale + 100;
+    // 4. Double-pass cased satellite road network
+    const minVisX = panX - (w * 0.5) / curScale - 120;
+    const maxVisX = panX + (w * 0.5) / curScale + 120;
+    const minVisZ = panZ - (h * 0.5) / curScale - 120;
+    const maxVisZ = panZ + (h * 0.5) / curScale + 120;
 
     const visRoads = roads.segments.filter(
       (s) => !(s.maxX < minVisX || s.minX > maxVisX || s.maxZ < minVisZ || s.minZ > maxVisZ)
     );
     for (let i = 0; i < visRoads.length; i++) {
       const s = visRoads[i];
-      drawRoadSegmentCased(
-        ctx,
-        s,
-        toScreenX(s.ax),
-        toScreenY(s.az),
-        toScreenX(s.bx),
-        toScreenY(s.bz),
-        scale,
-        'casing'
-      );
+      drawRoadSegmentCased(ctx, s, sxFn(s.ax), syFn(s.az), sxFn(s.bx), syFn(s.bz), curScale, 'casing');
     }
     for (let i = 0; i < visRoads.length; i++) {
       const s = visRoads[i];
-      drawRoadSegmentCased(
-        ctx,
-        s,
-        toScreenX(s.ax),
-        toScreenY(s.az),
-        toScreenX(s.bx),
-        toScreenY(s.bz),
-        scale,
-        'fill'
-      );
+      drawRoadSegmentCased(ctx, s, sxFn(s.ax), syFn(s.az), sxFn(s.bx), syFn(s.bz), curScale, 'fill');
     }
 
-    // 7. Active A* GPS route ribbon
+    // 5. Active A* GPS route ribbon
     if (hud.gpsRoute.length > 1) {
       ctx.beginPath();
       for (let i = 0; i < hud.gpsRoute.length; i++) {
         const pt = hud.gpsRoute[i];
-        const px = toScreenX(pt.x);
-        const py = toScreenY(pt.z);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        if (i === 0) ctx.moveTo(sxFn(pt.x), syFn(pt.z));
+        else ctx.lineTo(sxFn(pt.x), syFn(pt.z));
       }
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.lineWidth = 5.5;
+      ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.stroke();
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3.4;
       ctx.strokeStyle = '#ef4444';
       ctx.stroke();
     }
 
-    // 8. Active GPS destination beacon
+    // 6. Active GPS destination beacon
     if (hud.gpsTargetPos) {
-      const tx = toScreenX(hud.gpsTargetPos.x);
-      const ty = toScreenY(hud.gpsTargetPos.z);
-      ctx.strokeStyle = 'rgba(239,68,68,0.6)';
+      const tx = sxFn(hud.gpsTargetPos.x);
+      const ty = syFn(hud.gpsTargetPos.z);
+      ctx.strokeStyle = 'rgba(239,68,68,0.68)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(tx, ty, 11, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 12, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = '#ef4444';
       ctx.strokeStyle = '#ffffff';
@@ -309,25 +327,25 @@ export function FullMapModal({
       ctx.stroke();
     }
 
-    // 9. Custom dropped pin preview (before setting GPS)
+    // 7. Custom dropped pin preview
     if (selected.kind === 'pin') {
-      const sx = toScreenX(selected.x);
-      const sy = toScreenY(selected.z);
+      const px = sxFn(selected.x);
+      const py = syFn(selected.z);
       ctx.fillStyle = '#f59e0b';
       ctx.strokeStyle = '#0c0f14';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // 10. Interactable POIs (clean dots when zoomed out, crisp letter badges when zoomed in)
-    if (showPois) {
-      if (zoom >= 2.0) {
+    // 8. Zoom-tiered POI dots & nearby vehicles (hidden at full overview so island stays clean & spacious!)
+    if (showPois && zoom >= 1.55) {
+      if (zoom >= 2.2) {
         for (const v of hud.nearbyVehicles) {
-          const vx = toScreenX(v.x);
-          const vy = toScreenY(v.z);
+          const vx = sxFn(v.x);
+          const vy = syFn(v.z);
           ctx.fillStyle = '#0c0f14';
           ctx.fillRect(vx - 3, vy - 3, 6, 6);
           ctx.fillStyle = v.kind === 'moto' ? '#f59e0b' : '#f3f4f6';
@@ -335,114 +353,62 @@ export function FullMapModal({
         }
       }
 
-      const detailedPois = zoom >= 1.85;
       ctx.font = '700 8.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const poi of INTERACTABLE_POIS) {
-        const sx = toScreenX(poi.x);
-        const sy = toScreenY(poi.z);
+        const px = sxFn(poi.x);
+        const py = syFn(poi.z);
         const meta = POI_META[poi.kind];
         const isSel = selected.kind === 'poi' && selected.item.id === poi.id;
-        if (detailedPois || isSel) {
-          const r = isSel ? 8.5 : 6.8;
-          ctx.fillStyle = '#0b0e14';
-          ctx.beginPath();
-          ctx.arc(sx, sy, r + 1.4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = isSel ? '#ef4444' : meta.color;
-          ctx.beginPath();
-          ctx.arc(sx, sy, r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#0b0e14';
-          ctx.fillText(meta.short, sx, sy + 0.4);
-        } else {
-          ctx.fillStyle = '#0b0e14';
-          ctx.beginPath();
-          ctx.arc(sx, sy, 4.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = meta.color;
-          ctx.beginPath();
-          ctx.arc(sx, sy, 3.1, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        const r = isSel ? 8.5 : 6.8;
+        ctx.fillStyle = '#0b0e14';
+        ctx.beginPath();
+        ctx.arc(px, py, r + 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isSel ? '#ef4444' : meta.color;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#0b0e14';
+        ctx.fillText(meta.short, px, py + 0.4);
       }
     }
 
-    // 11. Smart collision-free District Labels (zero overlapping text!)
-    const MAJOR_IDS = new Set([
-      'downtown',
-      'airport',
-      'marina',
-      'mountains',
-      'raceway',
-      'villages',
-      'residential',
-      'highway',
-      'forest',
-      'beach',
-    ]);
-    const orderedDistricts = [...DISTRICTS].sort((a, b) => {
-      const aSel = selected.kind === 'district' && selected.item.id === a.id ? 2 : 0;
-      const bSel = selected.kind === 'district' && selected.item.id === b.id ? 2 : 0;
-      const aMaj = MAJOR_IDS.has(a.id) ? 1 : 0;
-      const bMaj = MAJOR_IDS.has(b.id) ? 1 : 0;
-      return bSel + bMaj - (aSel + aMaj);
-    });
-
-    const placedBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
-    ctx.font = '600 10.5px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    for (const d of orderedDistricts) {
-      const sx = toScreenX(d.x);
-      const sy = toScreenY(d.z);
-      if (sx < -40 || sx > w + 40 || sy < -20 || sy > h + 20) continue;
-      const isSel = selected.kind === 'district' && selected.item.id === d.id;
-      const isMajor = MAJOR_IDS.has(d.id);
-      if (!isSel && !isMajor && zoom < 1.65) continue;
-
-      const label = isSel || zoom >= 2.35 ? d.name : DISTRICT_SHORT_LABELS[d.id];
-
-      const tw = ctx.measureText(label).width;
-      const box = {
-        x0: sx - tw * 0.5 - 6,
-        y0: sy - 10,
-        x1: sx + tw * 0.5 + 6,
-        y1: sy + 8,
-      };
-
-      const collides =
-        !isSel &&
-        placedBoxes.some(
-          (b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1)
-        );
-      if (collides) continue;
-      placedBoxes.push(box);
-
-      ctx.fillStyle = isSel ? 'rgba(185,28,28,0.9)' : 'rgba(15,23,32,0.78)';
-      ctx.beginPath();
-      ctx.roundRect(box.x0 + 2, box.y0 + 1, box.x1 - box.x0 - 4, box.y1 - box.y0 - 2, 3);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(label, sx, sy - 0.5);
+    // 9. Secondary district labels only when zoomed in close (keeps overview super clean!)
+    if (zoom >= 2.35) {
+      const badgeIds = new Set(MAP_FEATURE_BADGES.map((b) => b.districtId));
+      ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const d of DISTRICTS) {
+        if (badgeIds.has(d.id)) continue;
+        const sx = sxFn(d.x);
+        const sy = syFn(d.z);
+        if (sx < -40 || sx > w + 40 || sy < -20 || sy > h + 20) continue;
+        const label = DISTRICT_SHORT_LABELS[d.id];
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(12,16,22,0.78)';
+        ctx.beginPath();
+        ctx.roundRect(sx - tw * 0.5 - 6, sy - 9, tw + 12, 18, 3);
+        ctx.fill();
+        ctx.fillStyle = '#e5e7eb';
+        ctx.fillText(label, sx, sy);
+      }
     }
 
-    // 12. Player live marker & heading wedge
-    const px = toScreenX(hud.x);
-    const py = toScreenY(hud.z);
+    // 10. Player live heading marker
+    const px = sxFn(hud.x);
+    const py = syFn(hud.z);
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(-hud.heading + Math.PI);
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 24, -Math.PI * 0.5 - 0.38, -Math.PI * 0.5 + 0.38);
+    ctx.arc(0, 0, 22, -Math.PI * 0.5 - 0.36, -Math.PI * 0.5 + 0.36);
     ctx.closePath();
     ctx.fillStyle = 'rgba(220,38,38,0.28)';
     ctx.fill();
-
     ctx.beginPath();
     ctx.moveTo(0, -8.5);
     ctx.lineTo(6.5, 6.5);
@@ -462,7 +428,6 @@ export function FullMapModal({
     panZ,
     selected,
     showBuildings,
-    showZones,
     showPois,
     showGrid,
     hud.x,
@@ -470,7 +435,6 @@ export function FullMapModal({
     hud.heading,
     hud.gpsRoute,
     hud.gpsTargetPos,
-    hud.discoveredIds,
     hud.nearbyVehicles,
     roads,
     atlas,
@@ -482,17 +446,17 @@ export function FullMapModal({
     const rect = canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
-    const scale = getScale(canvasDims.w, canvasDims.h, zoom);
-    const wx = (sx - canvasDims.w * 0.5) / scale + panX;
-    const wz = (sy - canvasDims.h * 0.5) / scale + panZ;
-    return { wx, wz };
+    const curScale = getScale(canvasDims.w, canvasDims.h, zoom);
+    return {
+      wx: (sx - canvasDims.w * 0.5) / curScale + panX,
+      wz: (sy - canvasDims.h * 0.5) / curScale + panZ,
+    };
   };
 
   const selectWorldPoint = (wx: number, wz: number) => {
-    const scale = getScale(canvasDims.w, canvasDims.h, zoom);
-    // 1. Check POI hit first
+    const curScale = getScale(canvasDims.w, canvasDims.h, zoom);
     let bestPoi: InteractablePOI | null = null;
-    let bestPoiDist = 20 / scale;
+    let bestPoiDist = 20 / curScale;
     for (const p of INTERACTABLE_POIS) {
       const d = Math.hypot(p.x - wx, p.z - wz);
       if (d < bestPoiDist) {
@@ -502,25 +466,10 @@ export function FullMapModal({
     }
     if (bestPoi) {
       setSelected({ kind: 'poi', item: bestPoi });
+      setDrawerOpen(true);
       return;
     }
 
-    // 2. Check district label dot hit
-    let bestDist: DistrictDef | null = null;
-    let bestD = 30 / scale;
-    for (const d of DISTRICTS) {
-      const dist = Math.hypot(d.x - wx, d.z - wz);
-      if (dist < bestD) {
-        bestD = dist;
-        bestDist = d;
-      }
-    }
-    if (bestDist) {
-      setSelected({ kind: 'district', item: bestDist });
-      return;
-    }
-
-    // 3. Otherwise drop a custom waypoint pin anywhere on the 12x12 km map!
     const clampedX = Math.max(-WORLD_HALF + 100, Math.min(WORLD_HALF - 100, Math.round(wx)));
     const clampedZ = Math.max(-WORLD_HALF + 100, Math.min(WORLD_HALF - 100, Math.round(wz)));
     const distAt = getDistrictAt(clampedX, clampedZ);
@@ -531,6 +480,7 @@ export function FullMapModal({
       label: `İşaret (${distAt.name})`,
       districtName: distAt.name,
     });
+    setDrawerOpen(true);
   };
 
   const selTarget =
@@ -540,7 +490,7 @@ export function FullMapModal({
           z: selected.item.z,
           title: selected.item.name,
           subtitle: selected.item.shortDesc,
-          badge: hud.discoveredIds.includes(selected.item.id) ? 'Keşfedildi' : 'Keşfedilmedi',
+          badge: hud.discoveredIds.includes(selected.item.id) ? 'Keşfedildi' : 'Bölge',
           gpsLabel: selected.item.name,
         }
       : selected.kind === 'poi'
@@ -556,7 +506,7 @@ export function FullMapModal({
             x: selected.x,
             z: selected.z,
             title: 'Özel İşaret Noktası',
-            subtitle: `${selected.districtName} · X: ${selected.x} / Z: ${selected.z}`,
+            subtitle: `${selected.districtName} · ${selected.x}, ${selected.z}`,
             badge: 'Seçilen Konum',
             gpsLabel: selected.label,
           };
@@ -564,196 +514,195 @@ export function FullMapModal({
   const selDistM = Math.round(Math.hypot(selTarget.x - hud.x, selTarget.z - hud.z));
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#0d1117]">
-      <div className="w-full h-full flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-white/10 bg-[#0d1117] shrink-0">
-          <div className="flex items-baseline gap-3 min-w-0">
-            <h2 className="font-display text-base font-semibold tracking-wide text-white shrink-0">
-              Harita
-            </h2>
-            <span className="text-[11px] text-zinc-400 font-mono-num truncate">
-              12 × 12 km · {hud.discoveredCount}/{hud.totalDistricts} keşfedildi
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {hud.gpsTargetName && (
-              <button
-                onClick={onClearGps}
-                className="px-2.5 py-1 text-xs font-medium text-red-400 border border-red-500/30 rounded hover:bg-red-600/15 cursor-pointer"
-              >
-                Rotayı Sil
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              className="p-1.5 text-zinc-300 hover:text-white rounded hover:bg-white/10 cursor-pointer"
-              aria-label="Kapat"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-          {/* Full-Bleed Interactive Map Canvas */}
-          <div ref={wrapRef} className="relative flex-1 bg-[#1b85b8] min-h-[280px] overflow-hidden touch-none">
-            <canvas
-              ref={canvasRef}
-              onMouseDown={(e) => {
-                if (e.button !== 0) return;
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0a3352]">
+      <div className="w-full h-full relative flex overflow-hidden">
+        {/* Full-Bleed Interactive Satellite Map Viewport */}
+        <div ref={wrapRef} className="relative flex-1 bg-[#0a3352] overflow-hidden touch-none">
+          <canvas
+            ref={canvasRef}
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              dragRef.current = {
+                down: true,
+                moved: false,
+                startX: e.clientX,
+                startY: e.clientY,
+                lastX: e.clientX,
+                lastY: e.clientY,
+                pinchDist: null,
+              };
+            }}
+            onMouseMove={(e) => {
+              if (!dragRef.current.down) return;
+              const dx = e.clientX - dragRef.current.lastX;
+              const dy = e.clientY - dragRef.current.lastY;
+              dragRef.current.lastX = e.clientX;
+              dragRef.current.lastY = e.clientY;
+              if (
+                Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 5
+              ) {
+                dragRef.current.moved = true;
+              }
+              const curScale = getScale(canvasDims.w, canvasDims.h, zoom);
+              setPanX((p) => clampPan(p - dx / curScale));
+              setPanZ((p) => clampPan(p - dy / curScale));
+            }}
+            onMouseUp={(e) => {
+              const wasClick = dragRef.current.down && !dragRef.current.moved;
+              dragRef.current.down = false;
+              if (wasClick) {
+                const wp = screenToWorld(e.clientX, e.clientY);
+                if (wp) selectWorldPoint(wp.wx, wp.wz);
+              }
+            }}
+            onMouseLeave={() => {
+              dragRef.current.down = false;
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              setZoom((z) =>
+                Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z * (e.deltaY < 0 ? 1.18 : 0.85)).toFixed(2))))
+              );
+            }}
+            onTouchStart={(e) => {
+              if (e.touches.length === 1) {
+                const t = e.touches[0];
                 dragRef.current = {
                   down: true,
                   moved: false,
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  lastX: e.clientX,
-                  lastY: e.clientY,
+                  startX: t.clientX,
+                  startY: t.clientY,
+                  lastX: t.clientX,
+                  lastY: t.clientY,
                   pinchDist: null,
                 };
-              }}
-              onMouseMove={(e) => {
-                const wp = screenToWorld(e.clientX, e.clientY);
-                if (wp) setCursorWorld({ x: Math.round(wp.wx), z: Math.round(wp.wz) });
-
-                if (!dragRef.current.down) return;
-                const dx = e.clientX - dragRef.current.lastX;
-                const dy = e.clientY - dragRef.current.lastY;
-                dragRef.current.lastX = e.clientX;
-                dragRef.current.lastY = e.clientY;
+              } else if (e.touches.length === 2) {
+                dragRef.current.pinchDist = Math.hypot(
+                  e.touches[0].clientX - e.touches[1].clientX,
+                  e.touches[0].clientY - e.touches[1].clientY
+                );
+                dragRef.current.moved = true;
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 1 && dragRef.current.down) {
+                const t = e.touches[0];
+                const dx = t.clientX - dragRef.current.lastX;
+                const dy = t.clientY - dragRef.current.lastY;
+                dragRef.current.lastX = t.clientX;
+                dragRef.current.lastY = t.clientY;
                 if (
-                  Math.hypot(
-                    e.clientX - dragRef.current.startX,
-                    e.clientY - dragRef.current.startY
-                  ) > 5
+                  Math.hypot(t.clientX - dragRef.current.startX, t.clientY - dragRef.current.startY) > 6
                 ) {
                   dragRef.current.moved = true;
                 }
-                const scale = getScale(canvasDims.w, canvasDims.h, zoom);
-                setPanX((p) => clampPan(p - dx / scale));
-                setPanZ((p) => clampPan(p - dy / scale));
-              }}
-              onMouseUp={(e) => {
-                const wasClick = dragRef.current.down && !dragRef.current.moved;
-                dragRef.current.down = false;
-                if (wasClick) {
-                  const wp = screenToWorld(e.clientX, e.clientY);
-                  if (wp) selectWorldPoint(wp.wx, wp.wz);
-                }
-              }}
-              onMouseLeave={() => {
-                dragRef.current.down = false;
-                setCursorWorld(null);
-              }}
-              onWheel={(e) => {
-                e.preventDefault();
-                setZoom((z) =>
-                  Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((z * (e.deltaY < 0 ? 1.18 : 0.85)).toFixed(2))))
+                const curScale = getScale(canvasDims.w, canvasDims.h, zoom);
+                setPanX((p) => clampPan(p - dx / curScale));
+                setPanZ((p) => clampPan(p - dy / curScale));
+              } else if (e.touches.length === 2 && dragRef.current.pinchDist !== null) {
+                const dist = Math.hypot(
+                  e.touches[0].clientX - e.touches[1].clientX,
+                  e.touches[0].clientY - e.touches[1].clientY
                 );
-              }}
-              onTouchStart={(e) => {
-                if (e.touches.length === 1) {
-                  const t = e.touches[0];
-                  dragRef.current = {
-                    down: true,
-                    moved: false,
-                    startX: t.clientX,
-                    startY: t.clientY,
-                    lastX: t.clientX,
-                    lastY: t.clientY,
-                    pinchDist: null,
-                  };
-                } else if (e.touches.length === 2) {
-                  const dist = Math.hypot(
-                    e.touches[0].clientX - e.touches[1].clientX,
-                    e.touches[0].clientY - e.touches[1].clientY
-                  );
-                  dragRef.current.pinchDist = dist;
-                  dragRef.current.moved = true;
-                }
-              }}
-              onTouchMove={(e) => {
-                if (e.touches.length === 1 && dragRef.current.down) {
-                  const t = e.touches[0];
-                  const dx = t.clientX - dragRef.current.lastX;
-                  const dy = t.clientY - dragRef.current.lastY;
-                  dragRef.current.lastX = t.clientX;
-                  dragRef.current.lastY = t.clientY;
-                  if (
-                    Math.hypot(
-                      t.clientX - dragRef.current.startX,
-                      t.clientY - dragRef.current.startY
-                    ) > 6
-                  ) {
-                    dragRef.current.moved = true;
-                  }
-                  const scale = getScale(canvasDims.w, canvasDims.h, zoom);
-                  setPanX((p) => clampPan(p - dx / scale));
-                  setPanZ((p) => clampPan(p - dy / scale));
-                } else if (e.touches.length === 2 && dragRef.current.pinchDist !== null) {
-                  const dist = Math.hypot(
-                    e.touches[0].clientX - e.touches[1].clientX,
-                    e.touches[0].clientY - e.touches[1].clientY
-                  );
-                  const ratio = dist / Math.max(10, dragRef.current.pinchDist);
-                  dragRef.current.pinchDist = dist;
-                  setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * ratio)));
-                }
-              }}
-              onTouchEnd={() => {
-                if (dragRef.current.down && !dragRef.current.moved) {
-                  const wp = screenToWorld(dragRef.current.lastX, dragRef.current.lastY);
-                  if (wp) selectWorldPoint(wp.wx, wp.wz);
-                }
-                dragRef.current.down = false;
-                dragRef.current.pinchDist = null;
-              }}
-              className="w-full h-full block cursor-grab active:cursor-grabbing"
-            />
+                const ratio = dist / Math.max(10, dragRef.current.pinchDist);
+                dragRef.current.pinchDist = dist;
+                setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * ratio)));
+              }
+            }}
+            onTouchEnd={() => {
+              if (dragRef.current.down && !dragRef.current.moved) {
+                const wp = screenToWorld(dragRef.current.lastX, dragRef.current.lastY);
+                if (wp) selectWorldPoint(wp.wx, wp.wz);
+              }
+              dragRef.current.down = false;
+              dragRef.current.pinchDist = null;
+            }}
+            className="w-full h-full block cursor-grab active:cursor-grabbing"
+          />
 
-            {/* Top-left Active GPS Pill (only when a route is active) */}
-            {hud.gpsTargetName && hud.gpsDistanceM !== null && (
-              <div className="absolute top-3 left-3 hud-panel px-2.5 py-1 rounded flex items-center gap-2 text-[11px]">
-                <Navigation className="w-3 h-3 text-red-500 shrink-0" />
-                <span className="text-white font-medium truncate max-w-[140px] sm:max-w-[200px]">
-                  {hud.gpsTargetName}
-                </span>
-                <span className="font-mono-num text-red-400">
-                  {hud.gpsDistanceM >= 1000
-                    ? `${(hud.gpsDistanceM / 1000).toFixed(1)} km`
-                    : `${hud.gpsDistanceM} m`}
-                </span>
-              </div>
-            )}
+          {/* Crisp Interactive Icon + Uppercase Landmark Badges (1-to-1 anchored on real world coords!) */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {MAP_FEATURE_BADGES.map((badge) => {
+              const sx = toScreenX(badge.x);
+              const sy = toScreenY(badge.z);
+              if (sx < -80 || sx > canvasDims.w + 80 || sy < -40 || sy > canvasDims.h + 40) {
+                return null;
+              }
+              const isSel = selected.kind === 'district' && selected.item.id === badge.districtId;
+              return (
+                <button
+                  key={badge.districtId}
+                  onClick={() => {
+                    const d = DISTRICTS.find((item) => item.id === badge.districtId);
+                    if (!d) return;
+                    setSelected({ kind: 'district', item: d });
+                    setDrawerOpen(true);
+                  }}
+                  style={{ transform: `translate(${sx}px, ${sy}px) translate(-50%, -50%)` }}
+                  className={`pointer-events-auto absolute top-0 left-0 flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] sm:text-[11px] font-display font-bold tracking-wide text-white shadow-lg transition-colors cursor-pointer ${
+                    isSel
+                      ? 'bg-red-700/95 border-red-400'
+                      : 'bg-[#11161d]/86 border-white/25 hover:bg-[#1a222c]/95'
+                  }`}
+                >
+                  <BadgeIcon icon={badge.icon} />
+                  <span className="whitespace-nowrap">{badge.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-            {/* Top-right compact Layers Button */}
-            <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5">
+          {/* Top-Left Crisp North Compass Arrow */}
+          <div className="pointer-events-none absolute top-3.5 left-4 flex flex-col items-center drop-shadow-md">
+            <svg width="20" height="22" viewBox="0 0 20 22" fill="none" aria-hidden="true">
+              <path d="M10 1L18 19L10 14.5L2 19L10 1Z" fill="#FFFFFF" />
+            </svg>
+            <span className="text-[11px] font-display font-bold text-white leading-none mt-0.5">
+              K
+            </span>
+          </div>
+
+          {/* Active GPS Route Pill */}
+          {hud.gpsTargetName && hud.gpsDistanceM !== null && (
+            <div className="absolute top-3.5 left-14 bg-[#10151c]/90 border border-white/15 px-3 py-1.5 rounded flex items-center gap-2 text-xs shadow-lg">
+              <Navigation className="w-3.5 h-3.5 text-red-500 shrink-0" />
+              <span className="text-white font-medium truncate max-w-[140px] sm:max-w-[200px]">
+                {hud.gpsTargetName}
+              </span>
+              <span className="font-mono-num text-red-400">
+                {hud.gpsDistanceM >= 1000
+                  ? `${(hud.gpsDistanceM / 1000).toFixed(1)} km`
+                  : `${hud.gpsDistanceM} m`}
+              </span>
+              <button
+                onClick={onClearGps}
+                className="ml-1 text-zinc-400 hover:text-white cursor-pointer"
+                aria-label="Rotayı Sil"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Top-Right Compact Utility Controls */}
+          <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5">
+            <div className="relative">
               <button
                 onClick={() => setLayersOpen((o) => !o)}
-                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                className="w-9 h-9 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-white hover:bg-[#1a222c] cursor-pointer"
                 title="Katmanlar"
                 aria-label="Katmanlar"
               >
                 <Layers className="w-4 h-4" />
               </button>
               {layersOpen && (
-                <div className="hud-panel-solid border border-white/15 rounded p-2.5 flex flex-col gap-2 text-xs min-w-[132px]">
+                <div className="absolute right-0 mt-1.5 bg-[#10151c]/95 border border-white/15 rounded p-2.5 flex flex-col gap-2 text-xs min-w-[136px] shadow-xl">
                   <label className="flex items-center justify-between gap-2 cursor-pointer text-zinc-200">
                     <span>Binalar</span>
                     <input
                       type="checkbox"
                       checked={showBuildings}
                       onChange={(e) => setShowBuildings(e.target.checked)}
-                      className="accent-red-600"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between gap-2 cursor-pointer text-zinc-200">
-                    <span>Sınırlar</span>
-                    <input
-                      type="checkbox"
-                      checked={showZones}
-                      onChange={(e) => setShowZones(e.target.checked)}
                       className="accent-red-600"
                     />
                   </label>
@@ -778,77 +727,119 @@ export function FullMapModal({
                 </div>
               )}
             </div>
+            <button
+              onClick={() => setDrawerOpen((o) => !o)}
+              className="w-9 h-9 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-white hover:bg-[#1a222c] cursor-pointer"
+              title="Bölgeler ve GPS"
+              aria-label="Bölgeler ve GPS"
+            >
+              <PanelRight className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onClose}
+              className="w-9 h-9 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-white hover:bg-red-600 cursor-pointer"
+              title="Kapat"
+              aria-label="Kapat"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-            {/* Bottom-left minimal scale bar */}
-            <div className="absolute bottom-3 left-3 pointer-events-none flex items-center gap-2.5 hud-panel px-2.5 py-1 rounded">
-              <div className="flex flex-col items-start">
-                <div
-                  style={{ width: `${scaleBarInfo.px}px` }}
-                  className="h-1 border-b border-l border-r border-white/75"
-                />
-                <span className="text-[9px] font-mono-num text-zinc-300 mt-0.5 leading-none">
-                  {scaleBarInfo.label}
-                </span>
-              </div>
-              {cursorWorld && (
-                <span className="text-[10px] font-mono-num text-zinc-500 hidden sm:inline">
-                  {cursorWorld.x}, {cursorWorld.z}
-                </span>
-              )}
+          {/* Bottom-Left Graduated Metric Scale Bar (0  1  2   5 km) */}
+          <div className="pointer-events-none absolute bottom-4 left-4 drop-shadow-md">
+            <div className="relative mb-1" style={{ width: `${scaleTicks.totalPx}px`, height: '12px' }}>
+              {scaleTicks.labels.map((tick) => {
+                const maxM = scaleTicks.labels[scaleTicks.labels.length - 1].m || 1;
+                const leftPct = (tick.m / maxM) * 100;
+                return (
+                  <span
+                    key={tick.text}
+                    style={{ left: `${leftPct}%` }}
+                    className={`absolute top-0 text-[10px] font-mono-num text-white whitespace-nowrap ${
+                      tick.m === 0 ? 'translate-x-0' : '-translate-x-1/2'
+                    }`}
+                  >
+                    {tick.text}
+                  </span>
+                );
+              })}
             </div>
-
-            {/* Bottom-right slim Zoom & Focus controls */}
-            <div className="absolute bottom-3 right-3 flex flex-col gap-1">
-              <button
-                onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.32).toFixed(2))))}
-                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
-                aria-label="Yakınlaştır"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z * 0.76).toFixed(2))))}
-                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
-                aria-label="Uzaklaştır"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => {
-                  setPanX(hud.x);
-                  setPanZ(hud.z);
-                  setZoom(3.4);
-                }}
-                title="Konumuma Odaklan"
-                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-red-400 hover:bg-white/10 cursor-pointer"
-                aria-label="Oyuncuya Odaklan"
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => {
-                  setPanX(0);
-                  setPanZ(0);
-                  setZoom(1.0);
-                }}
-                title="Tüm Şehir"
-                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-zinc-300 hover:bg-white/10 cursor-pointer"
-                aria-label="Tüm Şehir"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
+            <div className="relative h-2 border-b-[1.5px] border-white" style={{ width: `${scaleTicks.totalPx}px` }}>
+              {scaleTicks.labels.map((tick) => {
+                const maxM = scaleTicks.labels[scaleTicks.labels.length - 1].m || 1;
+                const leftPct = (tick.m / maxM) * 100;
+                return (
+                  <span
+                    key={tick.m}
+                    style={{ left: `${leftPct}%` }}
+                    className="absolute bottom-0 w-[1.5px] h-2 bg-white"
+                  />
+                );
+              })}
             </div>
           </div>
 
-          {/* Right Panel: Clean, spacious & minimal */}
-          <div className="w-full lg:w-72 border-t lg:border-t-0 lg:border-l border-white/10 flex flex-col max-h-[250px] lg:max-h-none bg-[#0f1218]">
-            {/* Selected Location */}
-            <div className="p-4 border-b border-white/10 bg-[#141821] shrink-0">
+          {/* Bottom-Right Stacked Map Controls (+, -, Crosshair, Fit Island) */}
+          <div className="absolute bottom-4 right-4 flex flex-col gap-1.5">
+            <button
+              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.32).toFixed(2))))}
+              className="w-10 h-10 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-white hover:bg-[#1a222c] cursor-pointer"
+              aria-label="Yakınlaştır"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z * 0.76).toFixed(2))))}
+              className="w-10 h-10 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-white hover:bg-[#1a222c] cursor-pointer"
+              aria-label="Uzaklaştır"
+            >
+              <Minus className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => {
+                setPanX(hud.x);
+                setPanZ(hud.z);
+                setZoom(3.2);
+              }}
+              title="Konumuma Odaklan"
+              className="w-10 h-10 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-white hover:bg-[#1a222c] cursor-pointer"
+              aria-label="Oyuncuya Odaklan"
+            >
+              <Crosshair className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => {
+                setPanX(0);
+                setPanZ(-160);
+                setZoom(1.0);
+              }}
+              title="Tüm Ada"
+              className="w-10 h-10 bg-[#10151c]/88 border border-white/20 rounded flex items-center justify-center text-zinc-300 hover:bg-[#1a222c] cursor-pointer"
+              aria-label="Tüm Ada"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Collapsible Clean Directory & GPS Drawer (keeps map 100% panoramic until opened!) */}
+        {drawerOpen && (
+          <div className="w-72 sm:w-80 border-l border-white/15 flex flex-col bg-[#0e1218] shrink-0 shadow-2xl">
+            <div className="p-4 border-b border-white/10 bg-[#141922] shrink-0">
               <div className="flex items-center justify-between text-[11px] text-zinc-400">
                 <span className="text-red-400 font-medium">{selTarget.badge}</span>
-                <span className="font-mono-num">
-                  {selDistM >= 1000 ? `${(selDistM / 1000).toFixed(1)} km` : `${selDistM} m`}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num">
+                    {selDistM >= 1000 ? `${(selDistM / 1000).toFixed(1)} km` : `${selDistM} m`}
+                  </span>
+                  <button
+                    onClick={() => setDrawerOpen(false)}
+                    className="p-0.5 text-zinc-400 hover:text-white cursor-pointer"
+                    aria-label="Paneli Gizle"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
               <h3 className="font-display text-sm font-semibold text-white mt-1 truncate">
                 {selTarget.title}
@@ -878,7 +869,6 @@ export function FullMapModal({
               </div>
             </div>
 
-            {/* Search & Compact Tabs */}
             <div className="px-3 py-2.5 border-b border-white/10 space-y-2 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -886,7 +876,7 @@ export function FullMapModal({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Ara..."
+                  placeholder="Bölge veya nokta ara..."
                   className="w-full bg-[#0a0d12] border border-white/10 rounded pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-500"
                 />
               </div>
@@ -899,7 +889,7 @@ export function FullMapModal({
                       : 'border-transparent text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  Bölgeler
+                  Bölgeler ({hud.discoveredCount}/{hud.totalDistricts})
                 </button>
                 <button
                   onClick={() => setTab('pois')}
@@ -914,7 +904,6 @@ export function FullMapModal({
               </div>
             </div>
 
-            {/* Calm Scrollable Directory */}
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.04]">
               {tab === 'districts' &&
                 filteredDistricts.map((d) => {
@@ -974,7 +963,7 @@ export function FullMapModal({
                 })}
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

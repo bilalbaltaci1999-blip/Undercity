@@ -715,18 +715,18 @@ export class UndercityEngine {
       this.driftFx.update(dt, false, 0, 0, 0, 0, false, false);
     }
 
-    // Raceway Start/Finish gate lap timer at (3450, -970)
+    // Raceway Start/Finish gate lap timer at (3610, -35)
     if (this.raceLapActive) {
       this.raceLapTime += dt;
-      if (Math.hypot(fx - 3450, fz + 1250) > 950) {
+      if (Math.hypot(fx - 3750, fz + 380) > 1050) {
         this.raceLapActive = false;
         this.raceLapTime = 0;
       }
     }
     if (
       this.activeVehicle &&
-      Math.abs(fx - 3450) < 16 &&
-      Math.abs(fz + 970) < 12 &&
+      Math.abs(fx - 3610) < 18 &&
+      Math.abs(fz + 35) < 14 &&
       now - this.lastGatePassAt > 5000
     ) {
       this.lastGatePassAt = now;

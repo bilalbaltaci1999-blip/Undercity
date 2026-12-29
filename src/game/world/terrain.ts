@@ -1,247 +1,249 @@
-import { COAST_BASE_Z, WATER_LEVEL, fbm2D } from './worldConfig';
+import { WATER_LEVEL, fbm2D } from './worldConfig';
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
-/** Southern meandering coastline */
-export function coastZAt(x: number): number {
-  const wave = Math.sin(x * 0.00085) * 190 + Math.cos(x * 0.0021) * 75;
-  // Subtle bay indentation around Marina (x ≈ 1750)
-  const marinaBay = Math.exp(-((x - 1750) ** 2) / (580 * 580)) * -190;
-  // Headland jutting slightly south for the Coastal Lighthouse (x ≈ -1180)
-  const lighthouseCape = Math.exp(-((x + 1180) ** 2) / (320 * 320)) * 120;
-  return COAST_BASE_Z + 180 + wave + marinaBay + lighthouseCape;
+/** Smooth winding West River centerline X as a function of Z */
+export function westRiverCenterX(z: number): number {
+  return -2120 + Math.sin(z * 0.00145 + 0.4) * 290 + Math.cos(z * 0.0031) * 95;
 }
 
-/** Western outer seafront coastline */
-export function westCoastXAt(z: number): number {
-  return -5320 + Math.sin(z * 0.00095) * 230 + Math.cos(z * 0.0022) * 85;
-}
-
-/** Eastern outer seafront coastline */
-export function eastCoastXAt(z: number): number {
-  return 5320 + Math.sin(z * 0.00105 + 1.2) * 220 + Math.cos(z * 0.0024) * 85;
-}
-
-/**
- * West Strait / Batı Körfezi: sweeps in from the western sea between
- * Batıkent (north) and the Airport Peninsula (south).
- * Returns [0..1] depth mask.
- */
-export function westChannelMask(x: number, z: number): number {
-  if (x > -2180) return 0;
-  const centerZ = 980 + Math.sin((x + 4200) * 0.00115) * 135;
-  const taper = smoothstep(-2220, -2780, x);
-  const mouthWiden = smoothstep(-4200, -5500, x) * 110;
-  const halfW = (175 + mouthWiden) * taper;
-  if (halfW < 5) return 0;
-  const dist = Math.abs(z - centerZ);
-  return 1 - smoothstep(halfW * 0.58, halfW * 1.15, dist);
-}
-
-/**
- * East Strait / Doğu Boğazı: flows north from the southern sea between
- * Industrial Mainland (west) and East Bay Island (east).
- * Returns [0..1] depth mask.
- */
-export function eastChannelMask(x: number, z: number): number {
-  if (z < 120) return 0;
-  const centerX = 3240 + Math.sin(z * 0.00105) * 130;
-  const taper = smoothstep(140, 620, z);
-  const mouthWiden = smoothstep(2400, 3400, z) * 120;
-  const halfW = (160 + mouthWiden) * taper;
-  if (halfW < 5) return 0;
-  const dist = Math.abs(x - centerX);
-  return 1 - smoothstep(halfW * 0.56, halfW * 1.15, dist);
-}
-
-/** Inland alpine & canyon lakes depth mask [0..1] */
-export function lakeMaskAt(x: number, z: number): number {
-  // Alpine Lake (Kuzey Gölü)
-  const w1 = (fbm2D(x, z, 360, 2, 41) - 0.5) * 140;
-  const dAlpine = Math.hypot((x + 1450) * 0.92, z + 3380) + w1;
-  const mAlpine = 1 - smoothstep(260, 410, dAlpine);
-
-  // Canyon Reservoir (Kanyon Gölü)
-  const w2 = (fbm2D(x, z, 300, 2, 97) - 0.5) * 110;
-  const dCanyon = Math.hypot(x - 2200, (z + 3150) * 1.1) + w2;
-  const mCanyon = 1 - smoothstep(210, 340, dCanyon);
-
-  return Math.max(mAlpine, mCanyon);
-}
-
-/** Northeast arid sandstone/mesa biome mask [0..1] */
-export function desertFactorAt(x: number, z: number): number {
-  const east = smoothstep(820, 1750, x) * (1 - smoothstep(4250, 4950, x));
-  const north = smoothstep(-1550, -2400, z) * (1 - smoothstep(-4550, -5250, z));
-  return east * north;
-}
-
-/** Returns true if coordinate sits inside any ocean, bay, strait, or lake */
-export function isWaterMaskAt(x: number, z: number): boolean {
-  return groundHeightAt(x, z) < WATER_LEVEL + 0.15;
-}
-
-/**
- * Deterministic continuous heightfield across the entire 12 × 12 km world.
- * Original UNDERCITY geography featuring:
- * - Sculpted outer ocean coastlines (West, South, East)
- * - Two major internal water channels crossed by 3D bridges
- * - Two inland mountain/canyon lakes
- * - Golden Northeast sandstone canyon/mesa biome (Kızıl Kanyon)
- * - Dramatic northern alpine mountain range (Kuzey Zirvesi)
- * - Large flat metropolitan pads for seamless districts & runways
- */
-/** Northern organic alpine seafront coastline */
-export function northCoastZAt(x: number): number {
-  return -5380 + Math.sin(x * 0.00085 + 0.7) * 210 + Math.cos(x * 0.0021) * 80;
-}
-
-export function groundHeightAt(x: number, z: number): number {
-  const distFromCenter = Math.hypot(x, z);
-  const coastZ = coastZAt(x);
-  const northZ = northCoastZAt(x);
-  const westX = westCoastXAt(z);
-  const eastX = eastCoastXAt(z);
-
-  // Water bodies (outer ocean on all 4 sides + internal straits + lakes)
-  const southSeaT = smoothstep(coastZ - 20, coastZ + 460, z);
-  const northSeaT = smoothstep(northZ + 20, northZ - 420, z);
-  const westSeaT = smoothstep(westX + 20, westX - 420, x);
-  const eastSeaT = smoothstep(eastX - 20, eastX + 420, x);
-  const outerSea = Math.max(southSeaT, northSeaT, westSeaT, eastSeaT);
-  const channel = Math.max(westChannelMask(x, z), eastChannelMask(x, z), lakeMaskAt(x, z));
-
-  // Marina deck stays flat above water (piers sit right beside East Marina Bay)
-  const marinaDist = Math.hypot(x - 1750, z - 2840);
-  if (marinaDist < 420 && channel < 0.25) {
-    return 0.45;
-  }
-
-  // Airport plateau stays perfectly flat for runway safety
-  if (Math.abs(x + 2900) < 920 && Math.abs(z - 2200) < 620 && channel < 0.2) {
-    return 0.18;
-  }
-
-  // Raceway complex flat pad
-  if (Math.hypot(x - 3550, z + 1250) < 680) {
-    return 0.25;
-  }
-
-  // Central Stadium flat pad
-  if (Math.hypot(x + 1450, z - 1280) < 230) {
-    return 0.08;
-  }
-
-  // Carve ocean seafloor cleanly
-  if (outerSea > 0.02 && channel < 0.02) {
-    const gentle = (fbm2D(x, z, 420, 2, 31) - 0.5) * 1.2;
-    if (outerSea > 0.18) {
-      return -0.25 - outerSea * 9.0 + gentle * outerSea;
+/** Winding West River & Harbor Bay depth mask [0..1] */
+export function westRiverMask(x: number, z: number): number {
+  // Narrow scenic river connecting NW valley down to the SW Harbor Bay
+  let river = 0;
+  if (z > -1550 && z < 2350) {
+    const cx = westRiverCenterX(z);
+    const taper = smoothstep(-1550, -950, z);
+    const halfW = (115 + smoothstep(1000, 1950, z) * 165) * taper;
+    if (halfW > 4) {
+      river = 1 - smoothstep(halfW * 0.55, halfW * 1.18, Math.abs(x - cx));
     }
   }
 
-  // Carve internal channels & lakes cleanly
-  if (channel > 0.04) {
-    const depth = smoothstep(0.04, 0.85, channel);
-    return -0.15 - depth * 6.4;
+  // Wide SW Harbor basin framing the LİMAN piers around (-2550, 2250)
+  const bayDx = (x + 2150) / 1080;
+  const bayDz = (z - 2750) / 760;
+  const harborDist = Math.hypot(bayDx, bayDz);
+  const harbor = 1 - smoothstep(0.62, 1.04, harborDist);
+
+  // Small protective breakwater cut carving water around South-West pier edges
+  const slipDx = (x + 2750) / 560;
+  const slipDz = (z - 2700) / 310;
+  const slip = Math.hypot(slipDx, slipDz);
+  const pierWater = slip < 1 ? (1 - smoothstep(0.68, 1.0, slip)) * 0.92 : 0;
+
+  return Math.max(river, harbor, pierWater);
+}
+
+/** Alpine Crater Lake (north center of Downtown) depth mask [0..1] */
+export function lakeMaskAt(x: number, z: number): number {
+  const w = (fbm2D(x, z, 280, 2, 41) - 0.5) * 90;
+  const d = Math.hypot(x * 0.88, z + 3320) + w;
+  return 1 - smoothstep(280, 410, d);
+}
+
+/** Main organic island mask [0..1] — 1 = dry land interior, 0 = deep ocean */
+export function islandMaskAt(x: number, z: number): number {
+  // Base wide-oval continent proportions matching panoramic island map
+  const nx = x / 5420;
+  const nz = (z + 180) / 4520;
+  const r = Math.hypot(nx, nz);
+
+  // Multi-octave organic coastline peninsulas & coves
+  const edgeWarp =
+    (fbm2D(x, z, 1950, 3, 17) - 0.5) * 0.28 +
+    (fbm2D(x + 900, z - 600, 820, 2, 79) - 0.5) * 0.1;
+
+  // Carve subtle natural bays so silhouette reads crisp & geographic
+  const southBeachCurve =
+    z > 2000 ? Math.exp(-((x - 100) ** 2) / (1950 * 1950)) * -0.09 : 0;
+  const swHarborNotch =
+    x < -1200 && z > 1500
+      ? Math.exp(-((x + 2500) ** 2) / (1450 * 1450) - ((z - 3350) ** 2) / (980 * 980)) * 0.24
+      : 0;
+  const seCoveNotch =
+    x > 1600 && z > 1900
+      ? Math.exp(-((x - 2950) ** 2) / (950 * 950) - ((z - 3400) ** 2) / (850 * 850)) * 0.18
+      : 0;
+  const nwFjordNotch =
+    x < -2200 && z < -1800
+      ? Math.exp(-((x + 4250) ** 2) / (1150 * 1150) - ((z + 3250) ** 2) / (900 * 900)) * 0.22
+      : 0;
+
+  const effR = r + edgeWarp + southBeachCurve + swHarborNotch + seCoveNotch + nwFjordNotch;
+  return 1 - smoothstep(0.84, 1.04, effR);
+}
+
+/** Small scenic offshore islets surrounding the main island [0..1] */
+export function isletsMaskAt(x: number, z: number): number {
+  const warp = (fbm2D(x, z, 310, 2, 113) - 0.5) * 0.22;
+  // Southwest twin islets
+  const sw1 = 1 - smoothstep(0.65, 1.0, Math.hypot((x + 4650) / 560, (z - 3050) / 360) + warp);
+  const sw2 = 1 - smoothstep(0.62, 1.0, Math.hypot((x + 3650) / 360, (z - 3720) / 210) + warp);
+  // South offshore sandbar reefs
+  const s1 = 1 - smoothstep(0.62, 1.0, Math.hypot((x + 1950) / 280, (z - 3920) / 145) + warp);
+  const s2 = 1 - smoothstep(0.62, 1.0, Math.hypot((x - 1650) / 260, (z - 3880) / 160) + warp);
+  // Southeast rocky island
+  const se1 = 1 - smoothstep(0.65, 1.0, Math.hypot((x - 3650) / 300, (z - 3180) / 420) + warp);
+  return Math.max(sw1, sw2, s1, s2, se1);
+}
+
+/** Northeast golden-terracotta sandstone desert canyon mask [0..1] */
+export function desertFactorAt(x: number, z: number): number {
+  const east = smoothstep(1850, 2750, x) * (1 - smoothstep(4350, 4950, x));
+  const north = smoothstep(-1550, -2150, z) * (1 - smoothstep(-3850, -4350, z));
+  return east * north;
+}
+
+/** Southern golden sandy beach curve z-coordinate */
+export function coastZAt(x: number): number {
+  return 2980 + Math.sin(x * 0.00095) * 145 + Math.cos(x * 0.0022) * 55;
+}
+
+/**
+ * Deterministic continuous heightfield across the entire 12 × 12 km island world.
+ * Matches the satellite map layout 1-to-1:
+ * - Organic island surrounded by deep ocean + 5 scenic offshore islets
+ * - West International Airport plateau (twin runways)
+ * - SW Deep Harbor & Port Docklands (rectangular concrete piers)
+ * - Winding West River valley separating Airport/Harbor from Downtown
+ * - Flat dense Central Metropolis
+ * - East Motorsport Raceway & SE Logistics Yard
+ * - NW rugged dark alpine mountains + central turquoise Crater Lake + NE golden desert canyon
+ */
+export function groundHeightAt(x: number, z: number): number {
+  const mainIsland = islandMaskAt(x, z);
+  const islet = isletsMaskAt(x, z);
+  const landMask = Math.max(mainIsland, islet);
+
+  // Port concrete pier peninsula extending safely into SW Harbor Bay (dry!)
+  const inPortDeck =
+    x > -3280 && x < -2020 && z > 1880 && z < 2680;
+  if (inPortDeck) {
+    return 0.48;
   }
 
-  // Base terrain elevation
-  let h = 0.2;
+  // Southern sandy beach piers / headland around GÜNEY PLAJI
+  const isSouthBeachBand = x > -1450 && x < 1850 && z > 2450 && z < 3280;
 
-  // Beach slope band right north of south coast
-  if (z > coastZ - 260) {
-    const beachT = smoothstep(coastZ, coastZ - 260, z);
-    h = -0.2 + beachT * 0.45;
+  // Airport plateau stays perfectly flat for twin runways
+  const inAirport = x > -4650 && x < -2520 && z > -1150 && z < 150;
+  if (inAirport) {
+    return 0.22;
+  }
+
+  // Raceway complex flat pad
+  if (Math.hypot((x - 3750) * 0.92, z + 380) < 880 && landMask > 0.35) {
+    return 0.26;
+  }
+
+  // Central Stadium flat pad
+  if (Math.hypot(x + 950, z - 1250) < 220) {
+    return 0.08;
+  }
+
+  // Ocean bathymetry outside island & islets
+  if (landMask < 0.16) {
+    const t = smoothstep(0.16, 0.0, landMask);
+    const gentle = (fbm2D(x, z, 480, 2, 31) - 0.5) * 1.1;
+    return -0.35 - t * 9.2 + gentle * t;
+  }
+
+  // Internal waterways (West River + Harbor Bay + Crater Lake)
+  const waterChannel = Math.max(
+    mainIsland > 0.2 ? westRiverMask(x, z) : 0,
+    lakeMaskAt(x, z)
+  );
+  if (waterChannel > 0.08) {
+    const d = smoothstep(0.08, 0.78, waterChannel);
+    return -0.15 - d * 6.2;
+  }
+
+  // Base terrain height
+  let h = 0.25;
+
+  // Gentle sandy shoreline shelf around entire island perimeter
+  const coastalShore = smoothstep(0.16, 0.58, landMask);
+
+  // If on an offshore islet (not main island), sculpt a cute rocky sandy knoll
+  if (islet > mainIsland && islet > 0.16) {
+    const n = fbm2D(x, z, 280, 3, 211);
+    return -0.15 + smoothstep(0.16, 0.85, islet) * (5 + n * 16);
   }
 
   // Keep central metro basin flat
-  const urbanMask = smoothstep(2150, 3050, distFromCenter);
+  const distCenter = Math.hypot(x, z + 50);
+  const metroFlatten = smoothstep(1450, 2150, distCenter);
 
-  // Luxury villa rolling hills (northwest quadrant)
-  const villaDist = Math.hypot(x + 1850, z + 1680);
-  const villaFactor = Math.max(0, 1 - villaDist / 1180);
-  const villaHill = villaFactor * villaFactor * (14 + fbm2D(x, z, 520, 2, 71) * 24);
+  // Keep SE logistics/industrial flat
+  const logisticsFlatten = smoothstep(520, 1080, Math.hypot(x - 3250, z - 1380));
 
-  // Dramatic northern alpine mountain range (z < -2500)
-  const northT = smoothstep(-2450, -4750, z);
-  const mountainNoise = fbm2D(x, z, 960, 4, 19);
-  const ridge = 1 - Math.abs(fbm2D(x + 380, z - 180, 1280, 3, 53) * 2 - 1);
-  const mountains = northT * (30 + mountainNoise * 82 + ridge * ridge * 76);
+  // Keep south beach smoothly sloping down into surf
+  const southFlat = isSouthBeachBand ? smoothstep(2350, 2950, z) : 0;
 
-  // Carve smooth valley corridor for the north mountain highway around x ≈ sin(z)*320
-  const roadCenterX = Math.sin(z * 0.0022) * 320;
-  const roadCorridorDist = Math.abs(x - roadCenterX);
-  const corridorFlatten = z < -2100 ? smoothstep(32, 220, roadCorridorDist) : 1;
-  const mountainFinal = mountains * (0.24 + 0.76 * corridorFlatten);
+  // Rugged northern alpine mountain chain (KIZIL KANYON NW + Central North ridges + East Forest hills)
+  const northT = smoothstep(-1550, -3950, z);
+  const mNoise = fbm2D(x, z, 880, 4, 19);
+  const ridge = 1 - Math.abs(fbm2D(x + 360, z - 210, 1180, 3, 53) * 2 - 1);
+  let mountains = northT * (26 + mNoise * 78 + ridge * ridge * 82);
 
-  // Northeast golden desert mesa terraces (stepped canyon silhouettes!)
+  // Carve smooth caldera rim around central alpine crater lake (0, -3320)
+  const lakeDist = Math.hypot(x * 0.88, z + 3320);
+  mountains *= 0.28 + 0.72 * smoothstep(380, 720, lakeDist);
+
+  // Carve dramatic valley corridor for the central north mountain highway
+  const roadX = Math.sin(z * 0.0018) * 140;
+  mountains *= 0.34 + 0.66 * smoothstep(65, 290, Math.abs(x - roadX));
+
+  // Northeast golden sandstone canyon / terraced desert mesa peaks!
   const desert = desertFactorAt(x, z);
-  const rawMesa = fbm2D(x, z, 780, 3, 173);
-  const steppedMesa = Math.floor(rawMesa * 4.5) / 4.5 * 0.65 + rawMesa * 0.35;
-  const mesaElev = desert * (steppedMesa * 34 + 2);
+  const rawMesa = fbm2D(x, z, 680, 4, 173);
+  const mesaSteps = Math.floor(rawMesa * 5) / 5 * 0.58 + rawMesa * 0.42;
+  const mesaElev = desert * (16 + mesaSteps * 88);
 
-  // Gentle countryside undulation east & west
-  const ruralNoise = fbm2D(x, z, 1080, 3, 89);
-  const countryside =
-    urbanMask *
-    (1 - smoothstep(coastZ - 580, coastZ - 140, z)) *
-    (1 - desert * 0.7) *
-    (ruralNoise * 24 - 4);
+  // Outer coastal foothills wrapping gently around island edge
+  const hillNoise = fbm2D(x, z, 960, 3, 89);
+  const coastalHills =
+    metroFlatten *
+    logisticsFlatten *
+    (1 - southFlat * 0.85) *
+    smoothstep(0.32, 0.85, mainIsland) *
+    (hillNoise * 24 - 2);
 
-  // Outlying eastern forest hills
-  const forestDist = Math.hypot(x - 4350, z + 2900);
-  const forestMask = Math.max(0, 1 - forestDist / 1700);
-  const forestHills = forestMask * fbm2D(x, z, 680, 3, 131) * 38;
+  // Villa rolling hills (NW edge overlooking harbor & downtown)
+  const villaDist = Math.hypot(x + 1250, z + 1550);
+  const villaHill = Math.max(0, 1 - villaDist / 900) ** 2 * (12 + hillNoise * 16);
 
-  // Batıkent West City flat plateau
-  const batikentFlatten = smoothstep(520, 1180, Math.hypot(x + 4050, z + 420));
-  // East Bay Island flat plateau
-  const eastIslandFlatten = smoothstep(520, 1120, Math.hypot(x - 4350, z - 1420));
-  // Desert Town flat plateau (Kızılkent)
-  const desertTownFlatten = smoothstep(360, 820, Math.hypot(x - 2450, z + 4050));
+  h += (mountains + mesaElev + Math.max(0, coastalHills) + villaHill) * metroFlatten;
 
-  h +=
-    (villaHill +
-      mountainFinal +
-      mesaElev +
-      Math.max(0, countryside) * 0.8 +
-      forestHills * 0.65) *
-    batikentFlatten *
-    eastIslandFlatten *
-    desertTownFlatten;
+  // Apply smooth shoreline taper down to water level
+  h = h * coastalShore;
 
-  // Blend down smoothly toward coastlines & outer edges
-  const southBlend = smoothstep(coastZ + 10, coastZ - 310, z);
-  const northBlend = smoothstep(northZ - 10, northZ + 290, z);
-  const westBlend = smoothstep(westX - 10, westX + 290, x);
-  const eastBlend = smoothstep(eastX + 10, eastX - 290, x);
-  h = h * southBlend * northBlend * westBlend * eastBlend;
-
-  // Keep inner central basin strictly flat for clean grid roads
-  const innerMask = smoothstep(1900, 2550, distFromCenter);
-  h = h * innerMask + Math.min(villaHill, 16) * (1 - innerMask) * 0.14;
-
-  // Softly push down edges where outerSea is tiny (0.02..0.18)
-  if (outerSea > 0) {
-    h = h * (1 - outerSea) + (-1.5) * outerSea;
+  if (southFlat > 0) {
+    const seaEdge = smoothstep(3260, 2550, z);
+    h = h * (1 - southFlat * 0.88) + (0.2 + seaEdge * 0.6) * (southFlat * 0.88);
   }
 
-  return Math.max(WATER_LEVEL - 8.5, h);
+  // Strictly flat inner downtown core so skyscrapers & streets align crisply
+  if (distCenter < 1420 && waterChannel < 0.04) {
+    h = 0.22;
+  }
+
+  return Math.max(WATER_LEVEL - 9.0, h);
 }
 
 /**
  * Shared road/bridge deck elevation used identically by 3D road rendering,
- * GPS ribbons, vehicles, traffic, and player physics so bridges feel rock solid.
+ * GPS ribbons, vehicles, traffic, and player physics so bridges are rock solid.
  */
 export function roadDeckYAt(x: number, z: number): number {
   const g = groundHeightAt(x, z);
   if (g >= WATER_LEVEL + 0.55) return g + 0.14;
   const bridgeBlend = smoothstep(WATER_LEVEL + 0.55, WATER_LEVEL - 0.85, g);
-  const deckY = WATER_LEVEL + 2.35; // clean ~2.35 m clearance above sparkling water
+  const deckY = WATER_LEVEL + 2.55;
   return g * (1 - bridgeBlend) + deckY * bridgeBlend + 0.14;
 }
 
@@ -250,40 +252,32 @@ export function isUnderwater(x: number, z: number): boolean {
 }
 
 export function terrainColorAt(x: number, z: number, y: number): [number, number, number] {
-  const coastZ = coastZAt(x);
   const desert = desertFactorAt(x, z);
 
-  // Underwater sand/dark seabed
-  if (y < WATER_LEVEL + 0.2) return [0.14, 0.27, 0.34];
-  // Beach sand
-  if (z > coastZ - 260 && y < 3.6) return [0.76, 0.69, 0.5];
-  // High rocky alpine peaks
-  if (y > 88) return [0.5, 0.51, 0.54];
-  if (y > 52) return [0.39, 0.4, 0.38];
-  // Golden Northeast canyon / sandstone mesas
-  if (desert > 0.25) {
-    const strata = (Math.sin(y * 0.45) * 0.5 + 0.5) * 0.08;
-    return [0.64 + strata, 0.53 + strata * 0.7, 0.34];
+  // Underwater seabed
+  if (y < WATER_LEVEL + 0.2) return [0.12, 0.29, 0.36];
+  // Warm golden beach sand around entire coastline
+  if (y < 2.2) return [0.78, 0.72, 0.52];
+  // High rocky alpine slate peaks
+  if (y > 88 && desert < 0.3) return [0.44, 0.45, 0.46];
+  if (y > 52 && desert < 0.3) return [0.34, 0.37, 0.32];
+  // Golden-terracotta NE canyon & mesa rock
+  if (desert > 0.2) {
+    const strata = (Math.sin(y * 0.38) * 0.5 + 0.5) * 0.1;
+    return [0.74 + strata * 0.6, 0.56 + strata * 0.5, 0.34];
   }
-  // Central Park lush green
-  if (Math.hypot(x, z + 1400) < 580) return [0.22, 0.42, 0.24];
-  // Urban concrete/earth base inside central city, Batıkent & East Island
-  const dist = Math.hypot(x, z);
+  // Central urban concrete pad
+  if (Math.hypot(x, z + 50) < 1680) return [0.33, 0.34, 0.36];
+  // Airport & Port concrete
   if (
-    dist < 2350 ||
-    Math.hypot(x + 4050, z + 420) < 880 ||
-    Math.hypot(x - 4350, z - 1420) < 760
+    (x > -4650 && x < -2520 && z > -1150 && z < 150) ||
+    (x > -3280 && x < -2020 && z > 1880 && z < 2680)
   ) {
-    return [0.31, 0.33, 0.36];
+    return [0.35, 0.36, 0.37];
   }
-  // Industrial gritty ground
-  if (Math.hypot(x - 2300, z - 1450) < 860 || Math.hypot(x - 2680, z + 320) < 760) {
-    return [0.32, 0.31, 0.29];
-  }
-  // Airport grass/apron
-  if (Math.abs(x + 2900) < 920 && Math.abs(z - 2200) < 620) {
-    return [0.28, 0.34, 0.26];
-  }
-  // Lush hillside & forest green
-  return [0.25, 0.39, 0.22];
+  // Industrial/Logistics pad
+  if (Math.hypot(x - 3250, z - 1380) < 880) return [0.34, 0.34, 0.32];
+  // Rich deep pine forest & olive coastal meadows
+  const lush = fbm2D(x, z, 520, 2, 137);
+  return [0.22 + lush * 0.08, 0.34 + lush * 0.11, 0.17 + lush * 0.05];
 }
