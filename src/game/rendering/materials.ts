@@ -6,10 +6,12 @@ import {
   createContactShadowTexture,
   createCrosswalkTexture,
   createGlassTowerTextures,
+  createHelipadTexture,
   createIndustrialTexture,
   createResidentialTextures,
   createRunwayTexture,
   createSidewalkTexture,
+  createStorefrontTexture,
 } from './textures';
 
 /**
@@ -56,6 +58,16 @@ export class MaterialLibrary {
   public readonly kerbWhiteMat: THREE.MeshStandardMaterial;
   public readonly woodDeckMat: THREE.MeshStandardMaterial;
   public readonly craneYellowMat: THREE.MeshStandardMaterial;
+  public readonly storefronts: THREE.MeshStandardMaterial[] = [];
+  public readonly awningMats: THREE.MeshStandardMaterial[] = [];
+  public readonly neonCyanMat: THREE.MeshStandardMaterial;
+  public readonly neonAmberMat: THREE.MeshStandardMaterial;
+  public readonly hydrantMat: THREE.MeshStandardMaterial;
+  public readonly shelterGlassMat: THREE.MeshStandardMaterial;
+  public readonly containerMat: THREE.MeshStandardMaterial;
+  public readonly palmLeafMat: THREE.MeshStandardMaterial;
+  public readonly helipadMat: THREE.MeshStandardMaterial;
+  public readonly umbrellaMat: THREE.MeshStandardMaterial;
 
   private readonly nightEmissiveMats: THREE.MeshStandardMaterial[] = [];
   private readonly wetRoadMats: THREE.MeshStandardMaterial[] = [];
@@ -333,6 +345,10 @@ export class MaterialLibrary {
       ['VEKTOR S8', 'Şehre Hükmet.', '#334155', '#0f1318'],
       ['APEX R1', 'İki Teker Özgürlük.', '#dc2626', '#171418'],
       ['LİMAN LOJ.', '144 km² Kesintisiz Ağ', '#1d4ed8', '#0e141f'],
+      ['NEON KULÜP', 'Gece Hayatı · 23:00', '#be123c', '#1a0e18'],
+      ['UNDER FM', '98.4 · Şehir Ritmi', '#b45309', '#16130e'],
+      ['METROPOL', 'Merkez AVM · Açık', '#0f766e', '#0c1618'],
+      ['VİLLA PARK', 'Tepede Lüks Yaşam', '#4f46e5', '#111220'],
     ];
     for (const [title, sub, acc, bg] of adDefs) {
       const tex = createBillboardTexture(maxAnisotropy, title, sub, acc, bg);
@@ -341,7 +357,7 @@ export class MaterialLibrary {
         map: tex,
         emissiveMap: tex,
         emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.14,
+        emissiveIntensity: 0.16,
         roughness: 0.35,
         metalness: 0.12,
       });
@@ -382,6 +398,78 @@ export class MaterialLibrary {
       color: 0xc2881a,
       roughness: 0.52,
       metalness: 0.55,
+    });
+
+    // 4 Illuminated Ground-Floor Storefronts (huge eye-level GTA street upgrade!)
+    for (let i = 0; i < 4; i++) {
+      const set = createStorefrontTexture(maxAnisotropy, i);
+      this.texturesToDispose.push(set.map, set.emissiveMap);
+      const mat = new THREE.MeshStandardMaterial({
+        map: set.map,
+        emissiveMap: set.emissiveMap,
+        emissive: new THREE.Color(0xffdfa8),
+        emissiveIntensity: 0.25,
+        roughness: 0.34,
+        metalness: 0.45,
+      });
+      this.storefronts.push(mat);
+      this.nightEmissiveMats.push(mat);
+    }
+
+    // Vibrant shop awning palette
+    for (const hex of [0x991b1b, 0x1e3a5f, 0x92400e, 0x1e4d41, 0x334155]) {
+      this.awningMats.push(
+        new THREE.MeshStandardMaterial({ color: hex, roughness: 0.85, metalness: 0.05 })
+      );
+    }
+
+    this.neonCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: new THREE.Color(0x0ea5e9),
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+    });
+    this.neonAmberMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: new THREE.Color(0xf59e0b),
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    this.hydrantMat = new THREE.MeshStandardMaterial({
+      color: 0xc92a2a,
+      roughness: 0.42,
+      metalness: 0.35,
+    });
+    this.shelterGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x93c5fd,
+      roughness: 0.12,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.42,
+    });
+    this.containerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, // tinted per-instance
+      roughness: 0.62,
+      metalness: 0.35,
+    });
+    this.palmLeafMat = new THREE.MeshStandardMaterial({
+      color: 0x2f6b3a,
+      roughness: 0.78,
+      side: THREE.DoubleSide,
+    });
+    const heliTex = createHelipadTexture(maxAnisotropy);
+    this.texturesToDispose.push(heliTex);
+    this.helipadMat = new THREE.MeshStandardMaterial({
+      map: heliTex,
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.umbrellaMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, // tinted per-instance
+      roughness: 0.82,
+      side: THREE.DoubleSide,
     });
   }
 
@@ -453,6 +541,16 @@ export class MaterialLibrary {
       this.kerbWhiteMat,
       this.woodDeckMat,
       this.craneYellowMat,
+      ...this.storefronts,
+      ...this.awningMats,
+      this.neonCyanMat,
+      this.neonAmberMat,
+      this.hydrantMat,
+      this.shelterGlassMat,
+      this.containerMat,
+      this.palmLeafMat,
+      this.helipadMat,
+      this.umbrellaMat,
     ];
     for (const m of allMats) m.dispose();
   }

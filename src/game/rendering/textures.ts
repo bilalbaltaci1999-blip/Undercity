@@ -366,3 +366,104 @@ export function createCrosswalkTexture(anisotropy: number): THREE.CanvasTexture 
   return tex;
 }
 
+/**
+ * Ground-floor retail storefront texture with illuminated display windows,
+ * glass doors, signage fascia, and warm interior reflections for eye-level street realism.
+ */
+export function createStorefrontTexture(anisotropy: number, variant: number): FacadeTextureSet {
+  const [aC, aCtx] = makeCanvas(256, 128);
+  const [eC, eCtx] = makeCanvas(256, 128);
+
+  const trims = ['#222730', '#2b2624', '#1f2832', '#2b2226'];
+  const fascia = ['#991b1b', '#1e3a5f', '#92400e', '#1f4e45'];
+  aCtx.fillStyle = trims[variant % trims.length];
+  aCtx.fillRect(0, 0, 256, 128);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, 256, 128);
+
+  // Upper shop fascia sign band
+  aCtx.fillStyle = fascia[variant % fascia.length];
+  aCtx.fillRect(0, 8, 256, 22);
+  aCtx.fillStyle = 'rgba(255,255,255,0.82)';
+  aCtx.fillRect(16, 15, 76, 8);
+  aCtx.fillRect(112, 16, 52, 6);
+  eCtx.fillStyle = fascia[variant % fascia.length];
+  eCtx.globalAlpha = 0.55;
+  eCtx.fillRect(8, 10, 240, 18);
+  eCtx.globalAlpha = 1;
+
+  // 3 wide display windows & entrance door
+  const bays = [10, 92, 174];
+  for (let i = 0; i < bays.length; i++) {
+    const x = bays[i];
+    const w = 72;
+    const isDoor = i === 1;
+    // Warm lit shop interior
+    const grad = aCtx.createLinearGradient(x, 38, x, 122);
+    if (isDoor) {
+      grad.addColorStop(0, '#364454');
+      grad.addColorStop(1, '#1a2028');
+    } else {
+      grad.addColorStop(0, '#6a5b48');
+      grad.addColorStop(0.55, '#3b3733');
+      grad.addColorStop(1, '#1d1f24');
+    }
+    aCtx.fillStyle = grad;
+    aCtx.fillRect(x, 38, w, 84);
+
+    // Subtle glass sheen diagonal
+    aCtx.fillStyle = 'rgba(210,230,255,0.12)';
+    aCtx.beginPath();
+    aCtx.moveTo(x + 8, 38);
+    aCtx.lineTo(x + 28, 38);
+    aCtx.lineTo(x + 12, 122);
+    aCtx.lineTo(x, 122);
+    aCtx.closePath();
+    aCtx.fill();
+
+    // Mullion frames
+    aCtx.strokeStyle = '#14171d';
+    aCtx.lineWidth = 3;
+    aCtx.strokeRect(x, 38, w, 84);
+    if (isDoor) {
+      aCtx.fillStyle = '#9ca3af';
+      aCtx.fillRect(x + w * 0.5 - 2, 38, 4, 84);
+    }
+
+    // Night emissive glow inside windows
+    eCtx.fillStyle = isDoor ? '#dbeafe' : '#ffcf86';
+    eCtx.globalAlpha = isDoor ? 0.38 : 0.72;
+    eCtx.fillRect(x + 3, 41, w - 6, 78);
+    eCtx.globalAlpha = 1;
+  }
+
+  return {
+    map: finalizeTexture(aC, true, anisotropy, 1, 1),
+    emissiveMap: finalizeTexture(eC, true, anisotropy, 1, 1),
+  };
+}
+
+export function createHelipadTexture(anisotropy: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#2d3138';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#eab308';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(128, 128, 96, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#e5e7eb';
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.moveTo(86, 68);
+  ctx.lineTo(86, 188);
+  ctx.moveTo(170, 68);
+  ctx.lineTo(170, 188);
+  ctx.moveTo(86, 128);
+  ctx.lineTo(170, 128);
+  ctx.stroke();
+
+  return finalizeTexture(c, true, anisotropy, 1, 1);
+}
