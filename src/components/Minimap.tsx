@@ -19,10 +19,10 @@ interface MinimapProps {
 }
 
 const POI_COLOR: Record<string, string> = {
-  dealership: '#ef4444',
+  dealership: '#e53945',
   tuning: '#f59e0b',
-  garage: '#e5e7eb',
-  raceway: '#dc2626',
+  garage: '#f2f2ee',
+  raceway: '#e53945',
   airport: '#93c5fd',
   marina: '#38bdf8',
 };
@@ -128,11 +128,11 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
       }
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.lineWidth = 5.2;
-      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 5.4;
+      ctx.strokeStyle = 'rgba(23,26,32,0.85)';
       ctx.stroke();
       ctx.lineWidth = 3.0;
-      ctx.strokeStyle = '#ef4444';
+      ctx.strokeStyle = '#e53945';
       ctx.stroke();
     }
 
@@ -171,38 +171,58 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
     // Subtle field-of-view cone
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 26, -Math.PI * 0.5 - 0.42, -Math.PI * 0.5 + 0.42);
+    ctx.arc(0, 0, 28, -Math.PI * 0.5 - 0.44, -Math.PI * 0.5 + 0.44);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
+    ctx.fillStyle = 'rgba(229, 57, 69, 0.24)';
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(0, -7.5);
-    ctx.lineTo(5.8, 5.5);
-    ctx.lineTo(0, 2.4);
-    ctx.lineTo(-5.8, 5.5);
+    ctx.moveTo(0, -8);
+    ctx.lineTo(6.0, 5.8);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-6.0, 5.8);
     ctx.closePath();
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = '#e53945';
     ctx.fill();
-    ctx.lineWidth = 1.3;
-    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = '#f2f2ee';
     ctx.stroke();
     ctx.restore();
 
     // Inner edge vignette
     const grad = ctx.createRadialGradient(half, half, half * 0.62, half, half, half);
-    grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(1, 'rgba(0,0,0,0.45)');
+    grad.addColorStop(0, 'rgba(23,26,32,0)');
+    grad.addColorStop(1, 'rgba(23,26,32,0.52)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
     ctx.restore();
 
-    // Outer crisp bezel ring
+    // Subtle compass tick marks inside metallic bezel
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const isMajor = i % 2 === 0;
+      const rOuter = half - 3.5;
+      const rInner = half - (isMajor ? 8.5 : 6.2);
+      ctx.beginPath();
+      ctx.moveTo(half + Math.cos(ang) * rInner, half + Math.sin(ang) * rInner);
+      ctx.lineTo(half + Math.cos(ang) * rOuter, half + Math.sin(ang) * rOuter);
+      ctx.lineWidth = isMajor ? 1.5 : 1;
+      ctx.strokeStyle = i === 6 ? '#e53945' : 'rgba(174,181,190,0.48)';
+      ctx.stroke();
+    }
+
+    // Layered outer UNDERCITY bezel ring (dark rim + brushed metallic edge)
     ctx.beginPath();
-    ctx.arc(half, half, half - 2, 0, Math.PI * 2);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.arc(half, half, half - 1.2, 0, Math.PI * 2);
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = '#171a20';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(half, half, half - 2.8, 0, Math.PI * 2);
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = 'rgba(174,181,190,0.48)';
     ctx.stroke();
 
     // Edge-clamped GPS destination marker on bezel when target is off-radar
@@ -210,7 +230,7 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
       const dx = hud.gpsTargetPos.x - hud.x;
       const dz = hud.gpsTargetPos.z - hud.z;
       const dist = Math.hypot(dx, dz);
-      const rEdge = half - 2;
+      const rEdge = half - 2.6;
       if (dist > viewRange * 0.92) {
         const ang = Math.atan2(dz, dx);
         const mx = half + Math.cos(ang) * rEdge;
@@ -219,24 +239,24 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
         ctx.translate(mx, my);
         ctx.rotate(ang + Math.PI * 0.5);
         ctx.beginPath();
-        ctx.moveTo(0, -5);
-        ctx.lineTo(4.5, 4);
-        ctx.lineTo(-4.5, 4);
+        ctx.moveTo(0, -5.4);
+        ctx.lineTo(4.8, 4.2);
+        ctx.lineTo(-4.8, 4.2);
         ctx.closePath();
-        ctx.fillStyle = '#ef4444';
+        ctx.fillStyle = '#e53945';
         ctx.fill();
-        ctx.strokeStyle = '#0c0f14';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#f2f2ee';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
         ctx.restore();
       } else {
         const mx = half + dx * scale;
         const my = half + dz * scale;
-        ctx.fillStyle = '#ef4444';
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.4;
+        ctx.fillStyle = '#e53945';
+        ctx.strokeStyle = '#f2f2ee';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
+        ctx.arc(mx, my, 4.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
@@ -263,9 +283,9 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
     >
       <canvas
         ref={canvasRef}
-        className="w-[116px] h-[116px] sm:w-[144px] sm:h-[144px] block rounded-full"
+        className="w-[116px] h-[116px] sm:w-[144px] sm:h-[144px] block rounded-full shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
       />
-      <span className="absolute top-1.5 left-1/2 -translate-x-1/2 text-[9px] font-mono-num font-bold text-white/85 drop-shadow">
+      <span className="absolute -top-1 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-[2px] bg-[#171A20] border border-[#AEB5BE]/45 text-[9px] font-mono-num font-bold text-[#F2F2EE] leading-none">
         K
       </span>
     </button>

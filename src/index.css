@@ -10,8 +10,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0a0b0e;
-    color: #f1f2f4;
+    background-color: #171a20;
+    color: #f2f2ee;
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     touch-action: none;
     overscroll-behavior: none;
@@ -30,13 +30,13 @@
 }
 
 .hud-panel {
-  background-color: rgba(12, 14, 19, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(23, 26, 32, 0.86);
+  border: 1px solid rgba(174, 181, 190, 0.22);
 }
 
 .hud-panel-solid {
-  background-color: #101218;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: #171a20;
+  border: 1px solid rgba(174, 181, 190, 0.26);
 }
 
 /* Custom sleek range slider */
@@ -55,7 +55,7 @@ input[type="range"].uc-range::-webkit-slider-thumb {
   width: 16px;
   height: 16px;
   border-radius: 2px;
-  background: #dc2626;
+  background: #e53945;
   cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.4);
+  border: 1px solid rgba(242, 242, 238, 0.55);
 }

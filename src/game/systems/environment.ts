@@ -22,6 +22,9 @@ export class EnvironmentSystem {
     uSunDir: { value: THREE.Vector3 };
     uSunColor: { value: THREE.Color };
     uSunGlow: { value: number };
+    uTime: { value: number };
+    uOvercast: { value: number };
+    uDayFactor: { value: number };
   };
   private readonly stars: THREE.Points;
   private readonly starMat: THREE.PointsMaterial;
@@ -68,6 +71,9 @@ export class EnvironmentSystem {
       uSunDir: { value: new THREE.Vector3(0.6, 0.4, 0.3).normalize() },
       uSunColor: { value: new THREE.Color(0xfff4d6) },
       uSunGlow: { value: 1.0 },
+      uTime: { value: 0 },
+      uOvercast: { value: 0 },
+      uDayFactor: { value: 1 },
     };
     const skyGeo = new THREE.SphereGeometry(4200, 24, 16);
     const skyMat = new THREE.ShaderMaterial({
@@ -89,15 +95,71 @@ export class EnvironmentSystem {
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform float uSunGlow;
+        uniform float uTime;
+        uniform float uOvercast;
+        uniform float uDayFactor;
         varying vec3 vWorldDir;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float amp = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            v += amp * vnoise(p);
+            p = rot * p * 2.05;
+            amp *= 0.5;
+          }
+          return v;
+        }
+
         void main() {
-          float h = clamp(vWorldDir.y, 0.0, 1.0);
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y, 0.0, 1.0);
           float band = pow(1.0 - h, 2.35);
           vec3 col = mix(uZenith, uHorizon, band);
-          float sDot = max(0.0, dot(normalize(vWorldDir), normalize(uSunDir)));
+          float sDot = max(0.0, dot(dir, normalize(uSunDir)));
           float halo = pow(sDot, 12.0) * 0.42 * uSunGlow;
           float disk = smoothstep(0.9965, 0.9992, sDot) * 1.45 * uSunGlow;
           col += uSunColor * (halo + disk);
+
+          // Procedural drifting cumulus cloud deck (zero draw-call overhead)
+          if (dir.y > 0.02) {
+            vec2 cloudUv = dir.xz / (dir.y + 0.19) * 1.15;
+            vec2 drift = vec2(uTime * 0.014, uTime * 0.006);
+            float n = fbm(cloudUv + drift);
+            float detail = fbm(cloudUv * 2.1 - drift * 0.7);
+            float cloudRaw = n * 0.72 + detail * 0.28;
+            float thresh = mix(0.56, 0.34, uOvercast);
+            float mask = smoothstep(thresh, thresh + 0.24, cloudRaw);
+            // Fade softly near horizon so clouds blend naturally into atmospheric haze
+            mask *= smoothstep(0.02, 0.24, dir.y);
+            // Light & underside shading
+            vec3 brightCol = mix(vec3(0.22, 0.26, 0.36), mix(uSunColor * 1.02, vec3(0.96, 0.97, 0.99), 0.55), uDayFactor);
+            vec3 shadeCol = mix(vec3(0.07, 0.09, 0.15), vec3(0.56, 0.62, 0.72), uDayFactor);
+            shadeCol = mix(shadeCol, vec3(0.32, 0.35, 0.4), uOvercast * 0.7);
+            float rimLight = pow(sDot, 5.0) * uSunGlow * 0.42;
+            vec3 cloudCol = mix(shadeCol, brightCol, smoothstep(0.35, 0.85, detail + 0.22)) + uSunColor * rimLight;
+            float opacity = mask * mix(0.76, 0.92, uOvercast) * mix(0.38, 1.0, uDayFactor);
+            col = mix(col, cloudCol, opacity);
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -183,7 +245,8 @@ export class EnvironmentSystem {
     weather: WeatherMode,
     focusX: number,
     focusY: number,
-    focusZ: number
+    focusZ: number,
+    elapsedSec = 0
   ): { nightFactor: number; wetness: number } {
     // Solar elevation angle: noon (12) = peak, midnight (0/24) = below horizon
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
@@ -221,6 +284,9 @@ export class EnvironmentSystem {
     (scene.background as THREE.Color).copy(_skyColor);
     this.fog.color.copy(_skyColor);
     this.skyUniforms.uHorizon.value.copy(_skyColor);
+    this.skyUniforms.uTime.value = elapsedSec;
+    this.skyUniforms.uOvercast.value = overcast;
+    this.skyUniforms.uDayFactor.value = dayFactor;
 
     // Keep sky dome & starfield centered on player camera region
     this.skyDome.position.set(focusX, 0, focusZ);

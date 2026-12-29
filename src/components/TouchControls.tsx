@@ -77,10 +77,11 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
           }}
           onTouchEnd={resetStick}
           onTouchCancel={resetStick}
-          className="fixed left-4 bottom-4 sm:left-5 sm:bottom-6 z-20 w-24 h-24 sm:w-28 sm:h-28 rounded-full hud-panel flex items-center justify-center touch-none"
+          className="fixed left-4 bottom-4 sm:left-5 sm:bottom-6 z-20 w-24 h-24 sm:w-28 sm:h-28 rounded-full hud-panel flex items-center justify-center touch-none shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
         >
+          <div className="absolute inset-2 rounded-full border border-[#AEB5BE]/20 pointer-events-none" />
           <div
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-red-600/80 border border-white/40"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#E53945]/90 border-2 border-[#F2F2EE]/65 shadow-[0_2px_10px_rgba(229,57,69,0.5)]"
             style={{ transform: `translate(${stick.x}px, ${stick.y}px)` }}
           />
         </div>
@@ -117,7 +118,7 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
           {(hasPrompt || inVehicle) && (
             <button
               onClick={() => engine?.pressInteract()}
-              className="min-h-[48px] px-4 rounded-md bg-red-600 text-white text-xs font-semibold flex items-center gap-1.5 border border-red-400/50 active:scale-95"
+              className="min-h-[48px] px-4 rounded-md bg-[#E53945] text-[#F2F2EE] text-xs font-semibold flex items-center gap-1.5 border border-[#F2F2EE]/30 active:scale-95"
             >
               <Car className="w-4 h-4" />
               {inVehicle ? 'İn' : 'Etkileşim'}
@@ -126,7 +127,7 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
           {inVehicle && (
             <button
               onClick={() => engine?.triggerHorn()}
-              className="w-12 h-12 rounded-md hud-panel flex items-center justify-center text-white active:bg-white/15"
+              className="w-12 h-12 rounded-md hud-panel flex items-center justify-center text-[#F2F2EE] active:bg-[#252B35]"
               aria-label="Korna"
             >
               <Volume2 className="w-5 h-5" />
@@ -141,7 +142,7 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
               onTouchEnd={() => engine?.setTouchControl('sprint', false)}
               onMouseDown={() => engine?.setTouchControl('sprint', true)}
               onMouseUp={() => engine?.setTouchControl('sprint', false)}
-              className="w-14 h-14 rounded-md hud-panel text-xs font-semibold text-zinc-200 active:bg-red-600/60"
+              className="w-14 h-14 rounded-md hud-panel text-xs font-semibold text-[#F2F2EE] tracking-wide active:bg-[#E53945]/80"
             >
               Koş
             </button>
@@ -150,7 +151,7 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
               onTouchEnd={() => engine?.setTouchControl('jump', false)}
               onMouseDown={() => engine?.setTouchControl('jump', true)}
               onMouseUp={() => engine?.setTouchControl('jump', false)}
-              className="w-14 h-14 rounded-md hud-panel text-xs font-semibold text-white active:bg-red-600/60"
+              className="w-14 h-14 rounded-md hud-panel text-xs font-semibold text-[#F2F2EE] tracking-wide active:bg-[#E53945]/80"
             >
               Zıpla
             </button>
@@ -163,7 +164,7 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
               onMouseDown={() => engine?.setTouchControl('backward', true)}
               onMouseUp={() => engine?.setTouchControl('backward', false)}
               onMouseLeave={() => engine?.setTouchControl('backward', false)}
-              className="w-14 h-16 rounded-md hud-panel flex flex-col items-center justify-center text-white active:bg-red-600/60"
+              className="w-14 h-16 rounded-md hud-panel flex flex-col items-center justify-center text-[#F2F2EE] active:bg-[#E53945]/75"
             >
               <ArrowDown className="w-5 h-5" />
               <span className="text-[10px] font-semibold">Fren</span>
@@ -174,7 +175,7 @@ export function TouchControls({ engine, inVehicle, hasPrompt }: TouchControlsPro
               onMouseDown={() => engine?.setTouchControl('forward', true)}
               onMouseUp={() => engine?.setTouchControl('forward', false)}
               onMouseLeave={() => engine?.setTouchControl('forward', false)}
-              className="w-16 h-20 rounded-md bg-red-600/90 border border-red-400/50 flex flex-col items-center justify-center text-white active:bg-red-700"
+              className="w-16 h-20 rounded-md bg-[#E53945]/92 border border-[#F2F2EE]/35 flex flex-col items-center justify-center text-[#F2F2EE] active:bg-[#c82b36]"
             >
               <ArrowUp className="w-6 h-6" />
               <span className="text-[11px] font-semibold">Gaz</span>

@@ -1,26 +1,31 @@
 import * as THREE from 'three';
 import { RoadNetwork } from '../world/roadNetwork';
 import { roadDeckYAt } from '../world/terrain';
-import { WATER_LEVEL } from '../world/worldConfig';
+
+type TrafficKind = 'sedan' | 'taxi' | 'suv' | 'van' | 'bus' | 'police';
 
 interface TrafficCar {
   group: THREE.Group;
+  kind: TrafficKind;
+  colRadius: number;
   a: number;
   b: number;
   t: number; // 0..1 along segment
-  dir: 1 | -1;
   speed: number;
   baseSpeed: number;
   x: number;
   z: number;
   heading: number;
   headMat: THREE.MeshBasicMaterial;
+  policePhase: number;
 }
 
 interface Pedestrian {
   group: THREE.Group;
   legL: THREE.Mesh;
   legR: THREE.Mesh;
+  armL: THREE.Mesh;
+  armR: THREE.Mesh;
   a: number;
   b: number;
   t: number;
@@ -29,7 +34,30 @@ interface Pedestrian {
   anim: number;
 }
 
-const CAR_COLORS = [0x2f3742, 0x7c2525, 0x4b5563, 0xc7ccd4, 0x20324a, 0x5c4f41, 0x3b4d3e];
+const SEDAN_COLORS = [0x252b35, 0x7c2525, 0x4b5563, 0xd8dce2, 0x1e334a, 0x5c4f41, 0x3b4d3e, 0x62666d];
+const SUV_COLORS = [0x171a20, 0x2f3b4a, 0x8b8f94, 0x5e2828, 0x384438, 0xd4d4d0];
+const VAN_COLORS = [0xf2f2ee, 0x252b35, 0x475569];
+const NPC_SHIRTS = [0x252b35, 0x7a2e2e, 0x3b4f6b, 0x4b5c49, 0x8f8578, 0x6e262e, 0xd4d4cf, 0x1e2430];
+const NPC_PANTS = [0x171a20, 0x202736, 0x353942, 0x4c463d];
+const NPC_SKINS = [0xe2b89b, 0xd1a384, 0xb88663, 0x8c6144, 0xedd0bc];
+const NPC_HAIR = [0x181617, 0x3b281e, 0x5c4028, 0x8a6d4b, 0x70757a];
+
+function makeSignTex(bg: string, fg: string, text: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 48;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 128, 48);
+  ctx.fillStyle = fg;
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 64, 25);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 export class LivingCitySystem {
   public readonly group = new THREE.Group();
@@ -37,22 +65,66 @@ export class LivingCitySystem {
   private npcs: Pedestrian[] = [];
   private trafficLightTimer = 0;
   public trafficPhase = 0; // 0=NS green, 1=NS yellow, 2=EW green, 3=EW yellow
+  private frameTick = 0;
+  private sirenClock = 0;
 
-  private readonly carBodyGeo = new THREE.BoxGeometry(1.9, 0.65, 4.35);
-  private readonly carCabGeo = new THREE.BoxGeometry(1.62, 0.52, 2.15);
-  private readonly npcTorsoGeo = new THREE.BoxGeometry(0.4, 0.58, 0.24);
-  private readonly npcHeadGeo = new THREE.BoxGeometry(0.22, 0.24, 0.22);
-  private readonly npcLegGeo = new THREE.BoxGeometry(0.14, 0.68, 0.14);
+  // Shared geometries for zero-allocation spawns & light GPU footprint
+  private readonly wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 12);
+  private readonly wheelRimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 8);
+  private readonly busWheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.32, 12);
+  private readonly bumperGeo = new THREE.BoxGeometry(1.94, 0.16, 0.16);
+
+  private readonly sedanBodyGeo = new THREE.BoxGeometry(1.9, 0.56, 4.4);
+  private readonly sedanCabGeo = new THREE.BoxGeometry(1.62, 0.48, 2.15);
+  private readonly sedanRoofGeo = new THREE.BoxGeometry(1.52, 0.08, 1.5);
+
+  private readonly suvBodyGeo = new THREE.BoxGeometry(2.04, 0.72, 4.75);
+  private readonly suvCabGeo = new THREE.BoxGeometry(1.82, 0.62, 2.9);
+  private readonly suvRoofGeo = new THREE.BoxGeometry(1.74, 0.08, 2.55);
+
+  private readonly vanCabGeo = new THREE.BoxGeometry(2.02, 1.15, 1.45);
+  private readonly vanCargoGeo = new THREE.BoxGeometry(2.12, 1.68, 3.65);
+
+  private readonly busBodyGeo = new THREE.BoxGeometry(2.45, 2.5, 9.6);
+  private readonly busWindowBandGeo = new THREE.BoxGeometry(2.49, 0.92, 8.7);
+  private readonly busStripeGeo = new THREE.BoxGeometry(2.48, 0.24, 9.62);
+
+  private readonly npcTorsoGeo = new THREE.BoxGeometry(0.38, 0.54, 0.22);
+  private readonly npcHeadGeo = new THREE.SphereGeometry(0.13, 10, 8);
+  private readonly npcHairGeo = new THREE.SphereGeometry(0.138, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  private readonly npcLegGeo = new THREE.CylinderGeometry(0.068, 0.056, 0.68, 8);
+  private readonly npcArmGeo = new THREE.CylinderGeometry(0.05, 0.042, 0.52, 7);
+  private readonly npcPackGeo = new THREE.BoxGeometry(0.26, 0.34, 0.14);
+
+  // Shared materials
+  private readonly glassMat = new THREE.MeshStandardMaterial({ color: 0x101822, roughness: 0.12, metalness: 0.88 });
+  private readonly trimMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.65, metalness: 0.35 });
+  private readonly tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.05 });
+  private readonly rimMat = new THREE.MeshStandardMaterial({ color: 0xaeb5be, roughness: 0.28, metalness: 0.85 });
+  private readonly tailMat = new THREE.MeshBasicMaterial({ color: 0xd9262e });
+  private readonly policeRedMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+  private readonly policeBlueMat = new THREE.MeshBasicMaterial({ color: 0x1e6fff });
+  private readonly taxiSignTex: THREE.CanvasTexture;
+  private readonly taxiSignMat: THREE.MeshBasicMaterial;
+  private readonly busSignTex: THREE.CanvasTexture;
+  private readonly busSignMat: THREE.MeshBasicMaterial;
 
   constructor(private readonly roads: RoadNetwork, scene: THREE.Scene) {
-    this.carBodyGeo.translate(0, 0.6, 0);
-    this.carCabGeo.translate(0, 1.15, -0.2);
+    this.wheelGeo.rotateZ(Math.PI * 0.5);
+    this.wheelRimGeo.rotateZ(Math.PI * 0.5);
+    this.busWheelGeo.rotateZ(Math.PI * 0.5);
     this.npcLegGeo.translate(0, -0.34, 0);
+    this.npcArmGeo.translate(0, -0.24, 0);
+
+    this.taxiSignTex = makeSignTex('#fbbf24', '#171a20', 'TAKSİ');
+    this.taxiSignMat = new THREE.MeshBasicMaterial({ map: this.taxiSignTex });
+    this.busSignTex = makeSignTex('#171a20', '#fbbf24', '01 MERKEZ');
+    this.busSignMat = new THREE.MeshBasicMaterial({ map: this.busSignTex });
+
     scene.add(this.group);
   }
 
   public setCounts(targetCars: number, targetNpcs: number, focusX: number, focusZ: number): void {
-    // Adjust traffic cars pool cleanly
     while (this.cars.length > targetCars) {
       const c = this.cars.pop()!;
       this.group.remove(c.group);
@@ -61,7 +133,6 @@ export class LivingCitySystem {
       this.spawnCar(focusX, focusZ);
     }
 
-    // Adjust sidewalk pedestrians pool cleanly
     while (this.npcs.length > targetNpcs) {
       const p = this.npcs.pop()!;
       this.group.remove(p.group);
@@ -83,68 +154,242 @@ export class LivingCitySystem {
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
+  private pickTrafficKind(): TrafficKind {
+    const r = Math.random();
+    if (r < 0.34) return 'sedan';
+    if (r < 0.52) return 'taxi';
+    if (r < 0.7) return 'suv';
+    if (r < 0.82) return 'van';
+    if (r < 0.91) return 'police';
+    return 'bus';
+  }
+
+  private addFourWheels(g: THREE.Group, xOff: number, zOff: number, yOff: number, isBus = false): void {
+    const wGeo = isBus ? this.busWheelGeo : this.wheelGeo;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const w = new THREE.Mesh(wGeo, this.tireMat);
+        w.position.set(sx * xOff, yOff, sz * zOff);
+        if (!isBus) {
+          const rim = new THREE.Mesh(this.wheelRimGeo, this.rimMat);
+          w.add(rim);
+        }
+        g.add(w);
+      }
+    }
+  }
+
   private spawnCar(fx: number, fz: number): void {
     const g = new THREE.Group();
-    const color = CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
-    const body = new THREE.Mesh(
-      this.carBodyGeo,
-      new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.65 })
-    );
-    const cab = new THREE.Mesh(
-      this.carCabGeo,
-      new THREE.MeshStandardMaterial({ color: 0x161c24, roughness: 0.14, metalness: 0.85 })
-    );
+    const kind = this.pickTrafficKind();
     const headMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 0.08), headMat);
-    hl.position.set(0, 0.65, 2.18);
-    const tl = new THREE.Mesh(
-      new THREE.BoxGeometry(1.4, 0.1, 0.08),
-      new THREE.MeshBasicMaterial({ color: 0xb91c1c })
-    );
-    tl.position.set(0, 0.68, -2.18);
-    g.add(body, cab, hl, tl);
+    let colRadius = 2.0;
+    let baseSpeed = 9.5 + Math.random() * 10;
+
+    if (kind === 'bus') {
+      colRadius = 3.4;
+      baseSpeed = 7.5 + Math.random() * 4.5;
+      const isCrimson = Math.random() > 0.45;
+      const body = new THREE.Mesh(
+        this.busBodyGeo,
+        new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.42, metalness: 0.2 })
+      );
+      body.position.y = 1.68;
+      body.castShadow = true;
+      const band = new THREE.Mesh(this.busWindowBandGeo, this.glassMat);
+      band.position.y = 2.08;
+      const stripe = new THREE.Mesh(
+        this.busStripeGeo,
+        new THREE.MeshStandardMaterial({ color: isCrimson ? 0xe53945 : 0x1d4e89, roughness: 0.45 })
+      );
+      stripe.position.y = 1.05;
+      const dest = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.34, 0.08), this.busSignMat);
+      dest.position.set(0, 2.74, 4.82);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.16, 0.08), headMat);
+      hl.position.set(0, 0.85, 4.82);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.08), this.tailMat);
+      tl.position.set(0, 0.88, -4.82);
+      this.addFourWheels(g, 1.18, 2.95, 0.46, true);
+      g.add(body, band, stripe, dest, hl, tl);
+    } else if (kind === 'van') {
+      colRadius = 2.3;
+      baseSpeed = 8.5 + Math.random() * 7;
+      const color = VAN_COLORS[Math.floor(Math.random() * VAN_COLORS.length)];
+      const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.35 });
+      const cargo = new THREE.Mesh(this.vanCargoGeo, paint);
+      cargo.position.set(0, 1.38, -0.78);
+      cargo.castShadow = true;
+      const cab = new THREE.Mesh(this.vanCabGeo, paint);
+      cab.position.set(0, 1.1, 1.66);
+      cab.castShadow = true;
+      const wind = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.56, 0.08), this.glassMat);
+      wind.position.set(0, 1.4, 2.38);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 0.08), headMat);
+      hl.position.set(0, 0.72, 2.4);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.16, 0.08), this.tailMat);
+      tl.position.set(0, 0.78, -2.62);
+      this.addFourWheels(g, 0.96, 1.56, 0.35);
+      g.add(cargo, cab, wind, hl, tl);
+    } else if (kind === 'suv') {
+      colRadius = 2.15;
+      baseSpeed = 9.5 + Math.random() * 9.5;
+      const color = SUV_COLORS[Math.floor(Math.random() * SUV_COLORS.length)];
+      const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.62 });
+      const body = new THREE.Mesh(this.suvBodyGeo, paint);
+      body.position.y = 0.7;
+      body.castShadow = true;
+      const cab = new THREE.Mesh(this.suvCabGeo, this.glassMat);
+      cab.position.set(0, 1.3, -0.35);
+      const roof = new THREE.Mesh(this.suvRoofGeo, paint);
+      roof.position.set(0, 1.64, -0.35);
+      const bumperF = new THREE.Mesh(this.bumperGeo, this.trimMat);
+      bumperF.position.set(0, 0.42, 2.36);
+      const bumperR = new THREE.Mesh(this.bumperGeo, this.trimMat);
+      bumperR.position.set(0, 0.42, -2.36);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.14, 0.08), headMat);
+      hl.position.set(0, 0.76, 2.39);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.13, 0.08), this.tailMat);
+      tl.position.set(0, 0.82, -2.39);
+      this.addFourWheels(g, 0.96, 1.48, 0.35);
+      g.add(body, cab, roof, bumperF, bumperR, hl, tl);
+    } else if (kind === 'taxi') {
+      const paint = new THREE.MeshStandardMaterial({ color: 0xe5a000, roughness: 0.28, metalness: 0.45 });
+      const body = new THREE.Mesh(this.sedanBodyGeo, paint);
+      body.position.y = 0.6;
+      body.castShadow = true;
+      const cab = new THREE.Mesh(this.sedanCabGeo, this.glassMat);
+      cab.position.set(0, 1.1, -0.2);
+      const roof = new THREE.Mesh(this.sedanRoofGeo, paint);
+      roof.position.set(0, 1.36, -0.2);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.2, 0.22), this.taxiSignMat);
+      sign.position.set(0, 1.5, -0.15);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.1, 4.3), this.trimMat);
+      stripe.position.y = 0.62;
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.12, 0.08), headMat);
+      hl.position.set(0, 0.65, 2.21);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.11, 0.08), this.tailMat);
+      tl.position.set(0, 0.68, -2.21);
+      this.addFourWheels(g, 0.92, 1.38, 0.35);
+      g.add(body, cab, roof, sign, stripe, hl, tl);
+    } else if (kind === 'police') {
+      baseSpeed = 12 + Math.random() * 10;
+      const darkPaint = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.26, metalness: 0.68 });
+      const whitePaint = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.3, metalness: 0.4 });
+      const body = new THREE.Mesh(this.sedanBodyGeo, darkPaint);
+      body.position.y = 0.6;
+      body.castShadow = true;
+      const doorBand = new THREE.Mesh(new THREE.BoxGeometry(1.93, 0.54, 1.9), whitePaint);
+      doorBand.position.set(0, 0.61, -0.15);
+      const cab = new THREE.Mesh(this.sedanCabGeo, this.glassMat);
+      cab.position.set(0, 1.1, -0.2);
+      const roof = new THREE.Mesh(this.sedanRoofGeo, whitePaint);
+      roof.position.set(0, 1.36, -0.2);
+      // Flashing red / blue roof lightbar
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.28), this.trimMat);
+      barBase.position.set(0, 1.43, -0.15);
+      const lightR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.24), this.policeRedMat);
+      lightR.position.set(-0.28, 1.48, -0.15);
+      const lightB = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.24), this.policeBlueMat);
+      lightB.position.set(0.28, 1.48, -0.15);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.12, 0.08), headMat);
+      hl.position.set(0, 0.65, 2.21);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.11, 0.08), this.tailMat);
+      tl.position.set(0, 0.68, -2.21);
+      this.addFourWheels(g, 0.92, 1.38, 0.35);
+      g.add(body, doorBand, cab, roof, barBase, lightR, lightB, hl, tl);
+    } else {
+      // Modern Sedan
+      const color = SEDAN_COLORS[Math.floor(Math.random() * SEDAN_COLORS.length)];
+      const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.68 });
+      const body = new THREE.Mesh(this.sedanBodyGeo, paint);
+      body.position.y = 0.6;
+      body.castShadow = true;
+      const cab = new THREE.Mesh(this.sedanCabGeo, this.glassMat);
+      cab.position.set(0, 1.1, -0.2);
+      const roof = new THREE.Mesh(this.sedanRoofGeo, paint);
+      roof.position.set(0, 1.36, -0.2);
+      const bumperF = new THREE.Mesh(this.bumperGeo, this.trimMat);
+      bumperF.position.set(0, 0.38, 2.18);
+      const bumperR = new THREE.Mesh(this.bumperGeo, this.trimMat);
+      bumperR.position.set(0, 0.38, -2.18);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.12, 0.08), headMat);
+      hl.position.set(0, 0.65, 2.21);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.1, 0.08), this.tailMat);
+      tl.position.set(0, 0.68, -2.21);
+      this.addFourWheels(g, 0.92, 1.38, 0.35);
+      g.add(body, cab, roof, bumperF, bumperR, hl, tl);
+    }
+
     this.group.add(g);
 
     const a = this.pickNearbyNode(fx, fz, 520);
     const nodeA = this.roads.nodes[a];
     const b = nodeA.neighbors[Math.floor(Math.random() * nodeA.neighbors.length)] ?? a;
-    const baseSpeed = 9 + Math.random() * 11;
 
     this.cars.push({
       group: g,
+      kind,
+      colRadius,
       a,
       b,
       t: Math.random(),
-      dir: 1,
       speed: baseSpeed,
       baseSpeed,
       x: nodeA.x,
       z: nodeA.z,
       heading: 0,
       headMat,
+      policePhase: Math.random() * 10,
     });
   }
 
   private spawnNpc(fx: number, fz: number): void {
     const g = new THREE.Group();
-    const palette = [0x3b4252, 0x7a2e2e, 0x4c566a, 0x5c6454, 0x8f8578];
-    const shirt = palette[Math.floor(Math.random() * palette.length)];
-    const torso = new THREE.Mesh(
-      this.npcTorsoGeo,
-      new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.85 })
-    );
-    torso.position.y = 0.98;
-    const head = new THREE.Mesh(
-      this.npcHeadGeo,
-      new THREE.MeshStandardMaterial({ color: 0xd1a384, roughness: 0.8 })
-    );
-    head.position.y = 1.4;
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e2128, roughness: 0.9 });
+    const shirtHex = NPC_SHIRTS[Math.floor(Math.random() * NPC_SHIRTS.length)];
+    const pantHex = NPC_PANTS[Math.floor(Math.random() * NPC_PANTS.length)];
+    const skinHex = NPC_SKINS[Math.floor(Math.random() * NPC_SKINS.length)];
+    const hairHex = NPC_HAIR[Math.floor(Math.random() * NPC_HAIR.length)];
+
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.85 });
+    const legMat = new THREE.MeshStandardMaterial({ color: pantHex, roughness: 0.9 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.72 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.82 });
+
+    const torso = new THREE.Mesh(this.npcTorsoGeo, shirtMat);
+    torso.position.y = 0.96;
+    torso.castShadow = true;
+
+    const head = new THREE.Mesh(this.npcHeadGeo, skinMat);
+    head.position.y = 1.42;
+    const hair = new THREE.Mesh(this.npcHairGeo, hairMat);
+    hair.position.set(0, 1.44, -0.01);
+
     const legL = new THREE.Mesh(this.npcLegGeo, legMat);
-    legL.position.set(-0.1, 0.68, 0);
+    legL.position.set(-0.095, 0.68, 0);
     const legR = new THREE.Mesh(this.npcLegGeo, legMat);
-    legR.position.set(0.1, 0.68, 0);
-    g.add(torso, head, legL, legR);
+    legR.position.set(0.095, 0.68, 0);
+
+    const armL = new THREE.Mesh(this.npcArmGeo, shirtMat);
+    armL.position.set(-0.24, 1.2, 0);
+    const armR = new THREE.Mesh(this.npcArmGeo, shirtMat);
+    armR.position.set(0.24, 1.2, 0);
+
+    g.add(torso, head, hair, legL, legR, armL, armR);
+
+    // Optional casual backpack for ~35% of pedestrians
+    if (Math.random() < 0.35) {
+      const pack = new THREE.Mesh(
+        this.npcPackGeo,
+        new THREE.MeshStandardMaterial({ color: Math.random() > 0.5 ? 0x1e232a : 0x5d4a3a, roughness: 0.86 })
+      );
+      pack.position.set(0, 1.0, -0.17);
+      g.add(pack);
+    }
+
+    // Natural height variation (±9%)
+    const scale = 0.92 + Math.random() * 0.16;
+    g.scale.setScalar(scale);
+
     this.group.add(g);
 
     const a = this.pickNearbyNode(fx, fz, 260);
@@ -154,19 +399,26 @@ export class LivingCitySystem {
       group: g,
       legL,
       legR,
+      armL,
+      armR,
       a,
       b,
       t: Math.random(),
       side: Math.random() > 0.5 ? 1 : -1,
-      speed: 1.2 + Math.random() * 0.7,
+      speed: 1.15 + Math.random() * 0.78,
       anim: Math.random() * 10,
     });
   }
 
-  private frameTick = 0;
-
   public update(dt: number, focusX: number, focusZ: number, nightFactor: number): number {
     this.frameTick++;
+    this.sirenClock += dt;
+
+    // Alternating red/blue police lightbar strobe
+    const strobe = Math.floor(this.sirenClock * 6.5) % 2 === 0;
+    this.policeRedMat.color.setHex(strobe ? 0xff1e2d : 0x3b0c10);
+    this.policeBlueMat.color.setHex(strobe ? 0x0c2142 : 0x2280ff);
+
     // Traffic light cycle (~9s green, ~2s yellow per axis)
     this.trafficLightTimer += dt;
     const cycle = this.trafficLightTimer % 22;
@@ -189,7 +441,6 @@ export class LivingCitySystem {
         continue;
       }
 
-      // Distance-scaled optimization: distant traffic cars skip heavy headway checks & alternate frames
       const isFar = distToFocus > 290;
       const stepDt = isFar ? dt * 2 : dt;
       if (isFar && (i + this.frameTick) % 2 !== 0) {
@@ -200,7 +451,6 @@ export class LivingCitySystem {
       const dz = nb.z - na.z;
       const segLen = Math.hypot(dx, dz) || 1;
 
-      // Check red traffic light approaching node b
       let targetSpeed = c.baseSpeed;
       const isNS = Math.abs(dz) > Math.abs(dx);
       if (nb.hasTrafficLight && c.t > 0.8 && c.t < 0.94) {
@@ -209,7 +459,6 @@ export class LivingCitySystem {
         if (stopNS || stopEW) targetSpeed = 0;
       }
 
-      // Full headway spacing check only for nearby cars
       if (!isFar) {
         const fx = dx / segLen;
         const fz = dz / segLen;
@@ -219,8 +468,9 @@ export class LivingCitySystem {
           const odx = o.x - c.x;
           const odz = o.z - c.z;
           const dist = Math.hypot(odx, odz);
-          if (dist < 13 && (odx * fx + odz * fz) / (dist || 1) > 0.72) {
-            targetSpeed = Math.min(targetSpeed, o.speed * 0.6);
+          const safeGap = c.kind === 'bus' || o.kind === 'bus' ? 17 : 13;
+          if (dist < safeGap && (odx * fx + odz * fz) / (dist || 1) > 0.72) {
+            targetSpeed = Math.min(targetSpeed, o.speed * 0.58);
           }
         }
       }
@@ -237,22 +487,22 @@ export class LivingCitySystem {
         c.t = 0;
       }
 
-      // Right-hand lane offset
       const fx = dx / segLen;
       const fz = dz / segLen;
-      const perpX = -fz * 3.1;
-      const perpZ = fx * 3.1;
+      const laneOff = c.kind === 'bus' ? 3.4 : 3.1;
+      const perpX = -fz * laneOff;
+      const perpZ = fx * laneOff;
       c.x = na.x + dx * c.t + perpX;
       c.z = na.z + dz * c.t + perpZ;
-      const y = roadDeckYAt(c.x, c.z) + 0.1;
+      const y = roadDeckYAt(c.x, c.z) + 0.08;
       c.heading = Math.atan2(dx, dz);
 
       c.group.position.set(c.x, y, c.z);
       c.group.rotation.y = c.heading;
-      c.headMat.color.setHex(nightFactor > 0.3 ? 0xfff6d1 : 0xbfc7d2);
+      c.headMat.color.setHex(nightFactor > 0.3 ? 0xfff6d1 : 0xc5ccd6);
     }
 
-    // Update sidewalk pedestrian NPCs (throttled when far)
+    // Update varied articulated pedestrians (swinging arms & legs)
     for (let i = 0; i < this.npcs.length; i++) {
       const p = this.npcs[i];
       const na = this.roads.nodes[p.a];
@@ -277,7 +527,8 @@ export class LivingCitySystem {
         continue;
       }
 
-      p.t += (p.speed * (dist > 140 ? dt * 2 : dt)) / segLen;
+      const stepDt = dist > 140 ? dt * 2 : dt;
+      p.t += (p.speed * stepDt) / segLen;
       if (p.t >= 1) {
         const prev = p.a;
         p.a = p.b;
@@ -294,9 +545,12 @@ export class LivingCitySystem {
       const wz = na.z + dz * p.t + fx * sidewalkOff;
       const wy = roadDeckYAt(wx, wz) + 0.08;
 
-      p.anim += dt * 7.5;
-      p.legL.rotation.x = Math.sin(p.anim) * 0.5;
-      p.legR.rotation.x = -Math.sin(p.anim) * 0.5;
+      p.anim += stepDt * (4.6 + p.speed * 1.9);
+      const swing = Math.sin(p.anim) * 0.48;
+      p.legL.rotation.x = swing;
+      p.legR.rotation.x = -swing;
+      p.armL.rotation.x = -swing * 0.72;
+      p.armR.rotation.x = swing * 0.72;
       p.group.position.set(wx, wy, wz);
       p.group.rotation.y = Math.atan2(dx, dz);
     }
@@ -304,21 +558,17 @@ export class LivingCitySystem {
     return this.trafficPhase;
   }
 
-  /**
-   * Physical collision check against live AI traffic cars.
-   * Returns push vector { dx, dz, hit } when overlapping.
-   */
   public checkVehicleCollision(vx: number, vz: number, radius: number): { hit: boolean; pushX: number; pushZ: number } {
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
       const dx = vx - c.x;
       const dz = vz - c.z;
-      const minDist = radius + 1.95;
+      const minDist = radius + c.colRadius;
       const distSq = dx * dx + dz * dz;
       if (distSq < minDist * minDist && distSq > 0.0001) {
         const dist = Math.sqrt(distSq);
         const push = minDist - dist;
-        c.speed = 0; // momentarily brake struck traffic vehicle
+        c.speed = 0;
         return {
           hit: true,
           pushX: (dx / dist) * push,
@@ -334,10 +584,37 @@ export class LivingCitySystem {
   }
 
   public dispose(): void {
-    this.carBodyGeo.dispose();
-    this.carCabGeo.dispose();
+    this.wheelGeo.dispose();
+    this.wheelRimGeo.dispose();
+    this.busWheelGeo.dispose();
+    this.bumperGeo.dispose();
+    this.sedanBodyGeo.dispose();
+    this.sedanCabGeo.dispose();
+    this.sedanRoofGeo.dispose();
+    this.suvBodyGeo.dispose();
+    this.suvCabGeo.dispose();
+    this.suvRoofGeo.dispose();
+    this.vanCabGeo.dispose();
+    this.vanCargoGeo.dispose();
+    this.busBodyGeo.dispose();
+    this.busWindowBandGeo.dispose();
+    this.busStripeGeo.dispose();
     this.npcTorsoGeo.dispose();
     this.npcHeadGeo.dispose();
+    this.npcHairGeo.dispose();
     this.npcLegGeo.dispose();
+    this.npcArmGeo.dispose();
+    this.npcPackGeo.dispose();
+    this.glassMat.dispose();
+    this.trimMat.dispose();
+    this.tireMat.dispose();
+    this.rimMat.dispose();
+    this.tailMat.dispose();
+    this.policeRedMat.dispose();
+    this.policeBlueMat.dispose();
+    this.taxiSignTex.dispose();
+    this.taxiSignMat.dispose();
+    this.busSignTex.dispose();
+    this.busSignMat.dispose();
   }
 }

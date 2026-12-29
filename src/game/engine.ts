@@ -754,8 +754,8 @@ export class UndercityEngine {
     const lightPhase = this.livingCity.update(dt, fx, fz, this.nightFactor);
     this.mats.updateTrafficLights(lightPhase);
 
-    // Update sky, sun, fog, rain & wet asphalt
-    const envState = this.env.update(dt, this.scene, this.timeOfDay, this.weather, fx, fy, fz);
+    // Update sky, sun, clouds, fog, rain & wet asphalt
+    const envState = this.env.update(dt, this.scene, this.timeOfDay, this.weather, fx, fy, fz, now * 0.001);
     this.nightFactor = envState.nightFactor;
     this.mats.updateAtmosphere(envState.nightFactor, envState.wetness, now * 0.001);
 
@@ -885,6 +885,33 @@ export class UndercityEngine {
         fz + Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch) * dist
       );
       _camTarget.set(fx, fy + 1.45, fz);
+    }
+
+    // Building collision guard: ray-march from target to camera goal so camera never clips into skyscrapers
+    const rayDx = _camGoal.x - _camTarget.x;
+    const rayDy = _camGoal.y - _camTarget.y;
+    const rayDz = _camGoal.z - _camTarget.z;
+    const rayLen = Math.hypot(rayDx, rayDz);
+    if (rayLen > 2.6) {
+      const steps = 7;
+      let safeFrac = 1.0;
+      for (let s = 1; s <= steps; s++) {
+        const frac = s / steps;
+        const sx = _camTarget.x + rayDx * frac;
+        const sy = _camTarget.y + rayDy * frac;
+        const sz = _camTarget.z + rayDz * frac;
+        if (this.world.resolveCollisions(sx, sz, 0.55, sy).collided) {
+          safeFrac = Math.max(2.6 / rayLen, (s - 0.85) / steps);
+          break;
+        }
+      }
+      if (safeFrac < 1.0) {
+        _camGoal.set(
+          _camTarget.x + rayDx * safeFrac,
+          _camTarget.y + rayDy * safeFrac,
+          _camTarget.z + rayDz * safeFrac
+        );
+      }
     }
 
     // Smooth camera glide + subtle impact shake + keep above terrain floor
