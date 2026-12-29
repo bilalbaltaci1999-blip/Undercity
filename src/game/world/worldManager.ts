@@ -13,7 +13,9 @@ import {
   worldToChunk,
 } from './worldConfig';
 import { BuiltChunk, buildChunk } from './chunkBuilder';
+import { isNearCivicLandmark } from './civicProps';
 import { CityMapAtlas } from './mapRenderer';
+import { PROPERTIES, SHOPS } from '../systems/economy';
 
 /**
  * Manages the seamless 12 × 12 km (576 chunk) streaming world:
@@ -29,8 +31,14 @@ export class WorldManager {
   public readonly root = new THREE.Group();
   private readonly loaded = new Map<string, BuiltChunk>();
   private readonly poiMarkers = new THREE.Group();
+  private readonly shopRingMat = new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.78 });
+  private readonly propRingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.82 });
+  private readonly missionMarkerGroup = new THREE.Group();
+  private readonly missionRingMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+  private readonly missionBeamMat = new THREE.MeshBasicMaterial({ color: 0xe53945, side: THREE.DoubleSide, transparent: true, opacity: 0.24, depthWrite: false });
   private gpsMesh: THREE.Mesh | null = null;
   private skylineMesh: THREE.InstancedMesh | null = null;
+  private skylineCrownMesh: THREE.InstancedMesh | null = null;
   private mapAtlas: CityMapAtlas | null = null;
   private lastCenterKey = '';
 
@@ -41,6 +49,10 @@ export class WorldManager {
     this.buildOcean();
     this.buildDistantSkylineLOD();
     this.buildPoiMarkers();
+  }
+
+  public hasMapAtlas(): boolean {
+    return this.mapAtlas !== null;
   }
 
   public getMapAtlas(): CityMapAtlas {
@@ -84,48 +96,82 @@ export class WorldManager {
   }
 
   private buildDistantSkylineLOD(): void {
-    // Distant simplified towers visible beyond the detailed streaming radius for realistic scale
+    // 2-tier textured metropolitan skyline LOD2 visible beyond streaming radius (day reflections + night glow)
     const rng = mulberry32(424242);
     const box = new THREE.BoxGeometry(1, 1, 1);
     box.translate(0, 0.5, 0);
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0x2a313e,
-      roughness: 0.65,
-      metalness: 0.35,
-    });
 
-    const towers: Array<{ x: number; y: number; z: number; w: number; h: number; d: number }> = [];
-    for (let i = 0; i < 1050; i++) {
-      const r = 350 + rng() * 4950;
+    const towers: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; rot: number; tint: number }> = [];
+    for (let i = 0; i < 1200; i++) {
+      const r = 380 + rng() * 4850;
       const a = rng() * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       const d = getDistrictAt(x, z);
       if (d.buildingDensity < 0.35) continue;
       const y = groundHeightAt(x, z);
-      if (y < WATER_LEVEL + 1.0) continue;
-      const h = d.minHeight + rng() * (d.maxHeight - d.minHeight) * 0.9;
-      const w = 18 + rng() * 28;
-      const dep = 18 + rng() * 28;
-      towers.push({ x, y, z, w, h, d: dep });
+      if (y < WATER_LEVEL + 1.2 || y > 48) continue;
+      // Exclude roads, airport, raceway, stadium, crater lake, harbor & civic landmarks
+      if (this.roads.isPointOnRoad(x, z, 28)) continue;
+      if (wxInAirport(x, z)) continue;
+      if (Math.hypot((x - 3750) * 0.9, z + 380) < 760) continue;
+      if (Math.hypot(x + 950, z - 1250) < 175) continue;
+      if (Math.hypot(x, z + 3320) < 500) continue;
+      if (Math.hypot(x + 2650, z - 2660) < 190) continue;
+      if (isNearCivicLandmark(x, z, 24)) continue;
+
+      const h = d.minHeight + rng() * (d.maxHeight - d.minHeight) * 0.92;
+      const w = d.zoneType === 'industrial' || d.zoneType === 'logistics' ? 28 + rng() * 24 : 18 + rng() * 24;
+      const dep = 18 + rng() * 24;
+      const tints = [0xc2cedc, 0x9aaec2, 0xbdb4a6, 0x8ea0b2, 0xa8b0ba, 0xd0c6b8];
+      towers.push({
+        x,
+        y,
+        z,
+        w,
+        h,
+        d: dep,
+        rot: Math.floor(rng() * 4) * (Math.PI * 0.5),
+        tint: tints[Math.floor(rng() * tints.length)],
+      });
     }
 
-    const im = new THREE.InstancedMesh(box, mat, towers.length);
+    const im = new THREE.InstancedMesh(box, this.mats.distantSkylineMat, towers.length);
+    const crownIm = new THREE.InstancedMesh(box, this.mats.distantSkylineMat, towers.length);
     const m4 = new THREE.Matrix4();
     const pos = new THREE.Vector3();
     const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
     const scl = new THREE.Vector3();
+    const col = new THREE.Color();
+
     for (let i = 0; i < towers.length; i++) {
       const t = towers[i];
-      pos.set(t.x, t.y - 0.5, t.z);
-      scl.set(t.w, t.h, t.d);
+      euler.set(0, t.rot, 0);
+      quat.setFromEuler(euler);
+      col.setHex(t.tint);
+
+      pos.set(t.x, t.y - 2.0, t.z);
+      scl.set(t.w, t.h * 0.8 + 2.0, t.d);
       m4.compose(pos, quat, scl);
       im.setMatrixAt(i, m4);
+      im.setColorAt(i, col);
+
+      pos.set(t.x, t.y + t.h * 0.8, t.z);
+      scl.set(t.w * 0.68, Math.max(4, t.h * 0.2), t.d * 0.68);
+      m4.compose(pos, quat, scl);
+      crownIm.setMatrixAt(i, m4);
+      crownIm.setColorAt(i, col.clone().multiplyScalar(1.06));
     }
     im.instanceMatrix.needsUpdate = true;
+    crownIm.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    if (crownIm.instanceColor) crownIm.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
+    crownIm.computeBoundingSphere();
     this.skylineMesh = im;
-    this.root.add(im);
+    this.skylineCrownMesh = crownIm;
+    this.root.add(im, crownIm);
   }
 
   private buildPoiMarkers(): void {
@@ -137,7 +183,45 @@ export class WorldManager {
       ring.position.set(poi.x, y, poi.z);
       this.poiMarkers.add(ring);
     }
+    // Shop entrance rings (emerald)
+    for (const shop of SHOPS) {
+      const y = groundHeightAt(shop.x, shop.z) + 0.32;
+      const ring = new THREE.Mesh(ringGeo, this.shopRingMat);
+      ring.position.set(shop.x, y, shop.z);
+      ring.scale.setScalar(0.85);
+      this.poiMarkers.add(ring);
+    }
+    // Ownable safe-zone property entrance rings (sky blue)
+    for (const prop of PROPERTIES) {
+      const y = groundHeightAt(prop.x, prop.z) + 0.32;
+      const ring = new THREE.Mesh(ringGeo, this.propRingMat);
+      ring.position.set(prop.x, y, prop.z);
+      ring.scale.setScalar(0.95);
+      this.poiMarkers.add(ring);
+    }
     this.root.add(this.poiMarkers);
+
+    // Dynamic active mission beacon (moved whenever mission step changes)
+    const mRingGeo = new THREE.RingGeometry(5.2, 6.4, 32);
+    mRingGeo.rotateX(-Math.PI / 2);
+    const mRing = new THREE.Mesh(mRingGeo, this.missionRingMat);
+    mRing.position.y = 0.42;
+    const mBeamGeo = new THREE.CylinderGeometry(0.65, 0.65, 52, 10, 1, true);
+    const mBeam = new THREE.Mesh(mBeamGeo, this.missionBeamMat);
+    mBeam.position.y = 26;
+    this.missionMarkerGroup.add(mRing, mBeam);
+    this.missionMarkerGroup.visible = false;
+    this.root.add(this.missionMarkerGroup);
+  }
+
+  public setMissionMarker(x: number | null, z: number | null): void {
+    if (x === null || z === null) {
+      this.missionMarkerGroup.visible = false;
+      return;
+    }
+    const y = groundHeightAt(x, z);
+    this.missionMarkerGroup.position.set(x, y, z);
+    this.missionMarkerGroup.visible = true;
   }
 
   public updateStreaming(
@@ -194,6 +278,36 @@ export class WorldManager {
 
   public getActiveChunkCount(): number {
     return this.loaded.size;
+  }
+
+  public getPendingChunkCoords(
+    playerX: number,
+    playerZ: number,
+    chunkRadius: number
+  ): Array<{ cx: number; cz: number; distSq: number }> {
+    const { cx, cz } = worldToChunk(playerX, playerZ);
+    const pending: Array<{ cx: number; cz: number; distSq: number }> = [];
+    for (let dx = -chunkRadius; dx <= chunkRadius; dx++) {
+      for (let dz = -chunkRadius; dz <= chunkRadius; dz++) {
+        const ncx = cx + dx;
+        const ncz = cz + dz;
+        if (!isValidChunk(ncx, ncz)) continue;
+        const key = chunkKey(ncx, ncz);
+        if (!this.loaded.has(key)) {
+          pending.push({ cx: ncx, cz: ncz, distSq: dx * dx + dz * dz });
+        }
+      }
+    }
+    pending.sort((a, b) => a.distSq - b.distSq);
+    return pending;
+  }
+
+  public buildSingleChunk(ncx: number, ncz: number, treeFactor: number): void {
+    const key = chunkKey(ncx, ncz);
+    if (this.loaded.has(key)) return;
+    const built = buildChunk(ncx, ncz, this.roads, this.mats, treeFactor);
+    this.loaded.set(built.key, built);
+    this.root.add(built.group);
   }
 
   /**
@@ -310,7 +424,15 @@ export class WorldManager {
     if (this.gpsMesh) this.gpsMesh.geometry.dispose();
     if (this.skylineMesh) {
       this.skylineMesh.geometry.dispose();
-      (this.skylineMesh.material as THREE.Material).dispose();
     }
+    this.skylineCrownMesh?.geometry.dispose();
+    this.shopRingMat.dispose();
+    this.propRingMat.dispose();
+    this.missionRingMat.dispose();
+    this.missionBeamMat.dispose();
   }
+}
+
+function wxInAirport(x: number, z: number): boolean {
+  return x > -4720 && x < -2480 && z > -1080 && z < 200;
 }

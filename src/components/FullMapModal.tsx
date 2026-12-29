@@ -28,6 +28,7 @@ import {
   MapFeatureBadge,
   getDistrictAt,
 } from '../game/world/districts';
+import { PROPERTIES, SHOPS } from '../game/systems/economy';
 import {
   CityMapAtlas,
   MAP_BUILDINGS_SIZE,
@@ -375,6 +376,74 @@ export function FullMapModal({
       }
     }
 
+    // 8b. Shops (emerald) & Safe-Zone Properties (sky blue / white)
+    if (showPois) {
+      for (const s of SHOPS) {
+        const sx = sxFn(s.x);
+        const sy = syFn(s.z);
+        ctx.fillStyle = '#0b0e14';
+        ctx.fillRect(sx - 6, sy - 6, 12, 12);
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(sx - 4.2, sy - 4.2, 8.4, 8.4);
+      }
+      for (const p of PROPERTIES) {
+        const px = sxFn(p.x);
+        const py = syFn(p.z);
+        const owned = hud.ownedProperties.includes(p.id);
+        ctx.fillStyle = '#0b0e14';
+        ctx.beginPath();
+        ctx.arc(px, py, 6.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = owned ? '#38bdf8' : '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(px, py, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 8c. Active Random Event marker
+    if (hud.activeEvent) {
+      const ex = sxFn(hud.activeEvent.x);
+      const ey = syFn(hud.activeEvent.z);
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 8d. Active Mission target marker
+    if (hud.activeMission) {
+      const mx = sxFn(hud.activeMission.targetX);
+      const my = syFn(hud.activeMission.targetZ);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(mx, my, 13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(mx, my, 5.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 8e. Pursuing police units
+    for (const pu of hud.policeUnitPositions) {
+      const ux = sxFn(pu.x);
+      const uy = syFn(pu.z);
+      ctx.fillStyle = '#ff2233';
+      ctx.beginPath();
+      ctx.arc(ux, uy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
     // 9. Secondary district labels only when zoomed in close (keeps overview super clean!)
     if (zoom >= 2.35) {
       const badgeIds = new Set(MAP_FEATURE_BADGES.map((b) => b.districtId));
@@ -436,6 +505,10 @@ export function FullMapModal({
     hud.gpsRoute,
     hud.gpsTargetPos,
     hud.nearbyVehicles,
+    hud.ownedProperties,
+    hud.activeEvent,
+    hud.activeMission,
+    hud.policeUnitPositions,
     roads,
     atlas,
   ]);

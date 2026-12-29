@@ -59,3 +59,81 @@ input[type="range"].uc-range::-webkit-slider-thumb {
   cursor: pointer;
   border: 1px solid rgba(242, 242, 238, 0.55);
 }
+
+/* UNDERCITY Cinematic Metallic Typography & Motion (Compositor-only) */
+.uc-metallic-text {
+  background: linear-gradient(
+    180deg,
+    #f9fafc 0%,
+    #cfd6e0 34%,
+    #7e8794 53%,
+    #eceff3 72%,
+    #959fae 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes ucSheenSweep {
+  0% {
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 0.55;
+  }
+  80%,
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.uc-sheen-bar {
+  will-change: transform, opacity;
+  animation: ucSheenSweep 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes ucFogDrift {
+  0% {
+    transform: translate3d(-4%, 0, 0);
+  }
+  50% {
+    transform: translate3d(4%, -2%, 0);
+  }
+  100% {
+    transform: translate3d(-4%, 0, 0);
+  }
+}
+
+.uc-fog-layer {
+  will-change: transform;
+  animation: ucFogDrift 18s ease-in-out infinite;
+}
+
+@keyframes ucMenuReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.uc-menu-reveal {
+  animation: ucMenuReveal 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uc-sheen-bar,
+  .uc-fog-layer,
+  .uc-menu-reveal {
+    animation: none !important;
+  }
+}

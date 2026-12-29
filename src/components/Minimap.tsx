@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { HudSnapshot } from '../game/types';
 import { INTERACTABLE_POIS } from '../game/world/districts';
-import {
-  CityMapAtlas,
-  MAP_BUILDINGS_SIZE,
-  MAP_OCEAN_DEEP,
-  MAP_TERRAIN_SIZE,
-  drawRoadSegmentCased,
-} from '../game/world/mapRenderer';
+import { PROPERTIES, SHOPS } from '../game/systems/economy';
+import { CityMapAtlas, drawRoadSegmentCased } from '../game/world/mapRenderer';
 import { RoadNetwork } from '../game/world/roadNetwork';
-import { WORLD_HALF, WORLD_SIZE } from '../game/world/worldConfig';
+import { BuildingLot, computeChunkBuildingLots } from '../game/world/chunkBuilder';
+import { desertFactorAt, groundHeightAt } from '../game/world/terrain';
+import {
+  WATER_LEVEL,
+  chunkKey,
+  isValidChunk,
+  worldToChunk,
+} from '../game/world/worldConfig';
 
 interface MinimapProps {
   hud: HudSnapshot;
@@ -27,8 +29,43 @@ const POI_COLOR: Record<string, string> = {
   marina: '#38bdf8',
 };
 
-export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
+const BG_RES = 44;
+
+function sampleLocalTerrainColor(wx: number, wz: number): [number, number, number] {
+  const h = groundHeightAt(wx, wz);
+  if (h < WATER_LEVEL - 1.2) return [12, 42, 62];
+  if (h < WATER_LEVEL + 0.08) return [20, 72, 98];
+
+  const inAirport = wx > -4680 && wx < -2520 && wz > -1120 && wz < 160;
+  const inPort = wx > -3280 && wx < -2020 && wz > 1880 && wz < 2680;
+  const inLogistics = Math.hypot(wx - 3250, wz - 1380) < 880;
+  const inRace = Math.hypot((wx - 3750) * 0.9, wz + 380) < 820;
+  const inMetro = Math.hypot(wx, wz + 40) < 1680;
+  const inWestTown = Math.hypot(wx + 3650, wz - 980) < 560;
+
+  if (inRace) return [36, 56, 38];
+  if (inAirport || inPort || inLogistics) return [38, 43, 52];
+  if (inMetro || inWestTown) return [32, 36, 44];
+  if (h < 1.95) return [84, 76, 54];
+  if (desertFactorAt(wx, wz) > 0.16) return [88, 66, 46];
+  if (h > 64) return [54, 58, 64];
+  return [34, 48, 36];
+}
+
+export function Minimap({ hud, roads, atlas: _atlas, onClick }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lotsCacheRef = useRef<Map<string, BuildingLot[]>>(new Map());
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bgStateRef = useRef<{ x: number; z: number; range: number; ready: boolean }>({
+    x: 0,
+    z: 0,
+    range: 0,
+    ready: false,
+  });
+
+  useEffect(() => {
+    lotsCacheRef.current.clear();
+  }, [roads]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -46,7 +83,7 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const size = cssSize;
     const half = size * 0.5;
-    const viewRange = hud.inVehicle ? Math.min(720, 460 + hud.speedKmh * 1.45) : 320;
+    const viewRange = hud.inVehicle ? Math.min(680, 420 + hud.speedKmh * 1.45) : 290;
     const scale = half / viewRange;
 
     ctx.clearRect(0, 0, size, size);
@@ -56,30 +93,87 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
     ctx.arc(half, half, half - 2.5, 0, Math.PI * 2);
     ctx.clip();
 
-    // Base fill
-    ctx.fillStyle = MAP_OCEAN_DEEP;
-    ctx.fillRect(0, 0, size, size);
+    // 1. Crisp cached local terrain/coastline radar layer (re-baked only on meaningful movement or zoom change)
+    if (!bgCanvasRef.current) {
+      const c = document.createElement('canvas');
+      c.width = BG_RES;
+      c.height = BG_RES;
+      bgCanvasRef.current = c;
+    }
+    const bgState = bgStateRef.current;
+    const needRebake =
+      !bgState.ready ||
+      Math.hypot(hud.x - bgState.x, hud.z - bgState.z) > Math.max(18, viewRange * 0.08) ||
+      Math.abs(viewRange - bgState.range) > 22;
+    if (needRebake) {
+      const bgCtx = bgCanvasRef.current.getContext('2d');
+      if (bgCtx) {
+        const img = bgCtx.createImageData(BG_RES, BG_RES);
+        const data = img.data;
+        const left = hud.x - viewRange;
+        const top = hud.z - viewRange;
+        const step = (viewRange * 2) / BG_RES;
+        for (let py = 0; py < BG_RES; py++) {
+          const wz = top + (py + 0.5) * step;
+          for (let px = 0; px < BG_RES; px++) {
+            const wx = left + (px + 0.5) * step;
+            const rgb = sampleLocalTerrainColor(wx, wz);
+            const idx = (py * BG_RES + px) * 4;
+            data[idx] = rgb[0];
+            data[idx + 1] = rgb[1];
+            data[idx + 2] = rgb[2];
+            data[idx + 3] = 255;
+          }
+        }
+        bgCtx.putImageData(img, 0, 0);
+      }
+      bgState.x = hud.x;
+      bgState.z = hud.z;
+      bgState.range = viewRange;
+      bgState.ready = true;
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(bgCanvasRef.current, 0, 0, size, size);
 
-    // 1. Real pre-rendered Terrain & Building Footprint slices from CityMapAtlas
-    if (atlas) {
-      const worldLeft = hud.x - viewRange;
-      const worldTop = hud.z - viewRange;
-      const worldSpan = viewRange * 2;
-
-      const tRatio = MAP_TERRAIN_SIZE / WORLD_SIZE;
-      const sxT = (worldLeft + WORLD_HALF) * tRatio;
-      const syT = (worldTop + WORLD_HALF) * tRatio;
-      const swT = worldSpan * tRatio;
-      ctx.drawImage(atlas.terrainCanvas, sxT, syT, swT, swT, 0, 0, size, size);
-
-      const bRatio = MAP_BUILDINGS_SIZE / WORLD_SIZE;
-      const sxB = (worldLeft + WORLD_HALF) * bRatio;
-      const syB = (worldTop + WORLD_HALF) * bRatio;
-      const swB = worldSpan * bRatio;
-      ctx.drawImage(atlas.buildingsCanvas, sxB, syB, swB, swB, 0, 0, size, size);
+    // 1b. Subtle crisp architectural city block vector building footprints (zero bitmap blur!)
+    const { cx: pCx, cz: pCz } = worldToChunk(hud.x, hud.z);
+    const cRad = Math.max(1, Math.ceil(viewRange / 500));
+    const lotCache = lotsCacheRef.current;
+    if (lotCache.size > 48) {
+      lotCache.clear();
+    }
+    for (let dx = -cRad; dx <= cRad; dx++) {
+      for (let dz = -cRad; dz <= cRad; dz++) {
+        const ncx = pCx + dx;
+        const ncz = pCz + dz;
+        if (!isValidChunk(ncx, ncz)) continue;
+        const key = chunkKey(ncx, ncz);
+        let lots = lotCache.get(key);
+        if (!lots) {
+          lots = computeChunkBuildingLots(ncx, ncz, roads);
+          lotCache.set(key, lots);
+        }
+        for (let i = 0; i < lots.length; i++) {
+          const lot = lots[i];
+          const sx = half + (lot.wx - hud.x) * scale;
+          const sy = half + (lot.wz - hud.z) * scale;
+          if (sx < -22 || sx > size + 22 || sy < -22 || sy > size + 22) continue;
+          const rw = Math.max(2.2, lot.w * scale);
+          const rd = Math.max(2.2, lot.d * scale);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(-lot.rotY);
+          ctx.fillStyle = lot.h >= 60 ? '#4d586c' : lot.zone === 'villa' ? '#4f555f' : '#3d4556';
+          ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+          ctx.strokeStyle = 'rgba(12,15,22,0.58)';
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(-rw * 0.5, -rd * 0.5, rw, rd);
+          ctx.restore();
+        }
+      }
     }
 
-    // 2. Real nearby roads (double-pass: dark casing then asphalt fill)
+    // 2. Real nearby roads (double-pass: dark casing then bright crisp lane fill)
     const nearbySegs = roads.segments.filter(
       (s) =>
         !(
@@ -115,6 +209,13 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
         'fill'
       );
     }
+
+    // Subtle radar range ring
+    ctx.strokeStyle = 'rgba(174,181,190,0.14)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.52, 0, Math.PI * 2);
+    ctx.stroke();
 
     // 3. GPS Route line (dark halo + bright crimson core)
     if (hud.gpsRoute.length > 1) {
@@ -152,6 +253,65 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
       ctx.fill();
     }
 
+    // 4b. Shops (emerald diamonds) & Ownable Safe-Zone Properties (sky/gold squares)
+    for (let i = 0; i < SHOPS.length; i++) {
+      const s = SHOPS[i];
+      const sx = half + (s.x - hud.x) * scale;
+      const sy = half + (s.z - hud.z) * scale;
+      if (sx < 4 || sx > size - 4 || sy < 4 || sy > size - 4) continue;
+      ctx.fillStyle = '#0c0f14';
+      ctx.fillRect(sx - 3.6, sy - 3.6, 7.2, 7.2);
+      ctx.fillStyle = '#10b981';
+      ctx.fillRect(sx - 2.3, sy - 2.3, 4.6, 4.6);
+    }
+    for (let i = 0; i < PROPERTIES.length; i++) {
+      const p = PROPERTIES[i];
+      const px = half + (p.x - hud.x) * scale;
+      const py = half + (p.z - hud.z) * scale;
+      if (px < 4 || px > size - 4 || py < 4 || py > size - 4) continue;
+      const owned = hud.ownedProperties.includes(p.id);
+      ctx.fillStyle = '#0c0f14';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = owned ? '#38bdf8' : '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4c. Active Random City Event beacon
+    if (hud.activeEvent) {
+      const ex = half + (hud.activeEvent.x - hud.x) * scale;
+      const ey = half + (hud.activeEvent.z - hud.z) * scale;
+      if (ex > 4 && ex < size - 4 && ey > 4 && ey < size - 4) {
+        ctx.fillStyle = '#0c0f14';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 4d. Active Mission objective beacon
+    if (hud.activeMission) {
+      const mx = half + (hud.activeMission.targetX - hud.x) * scale;
+      const my = half + (hud.activeMission.targetZ - hud.z) * scale;
+      if (mx > 4 && mx < size - 4 && my > 4 && my < size - 4) {
+        ctx.fillStyle = '#0c0f14';
+        ctx.beginPath();
+        ctx.arc(mx, my, 5.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     // 5. Nearby drivable vehicles
     for (const v of hud.nearbyVehicles) {
       const vx = half + (v.x - hud.x) * scale;
@@ -161,6 +321,21 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
       ctx.fillRect(vx - 2.8, vy - 2.8, 5.6, 5.6);
       ctx.fillStyle = v.kind === 'moto' ? '#f59e0b' : '#f3f4f6';
       ctx.fillRect(vx - 1.8, vy - 1.8, 3.6, 3.6);
+    }
+
+    // 5b. Pursuing 3D police units (flashing red/blue dots)
+    const policeBlink = Math.floor(performance.now() / 220) % 2 === 0;
+    for (const pu of hud.policeUnitPositions) {
+      const ux = half + (pu.x - hud.x) * scale;
+      const uy = half + (pu.z - hud.z) * scale;
+      if (ux < 4 || ux > size - 4 || uy < 4 || uy > size - 4) continue;
+      ctx.fillStyle = policeBlink ? '#ff2233' : '#2563eb';
+      ctx.beginPath();
+      ctx.arc(ux, uy, 4.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
 
     // 6. Player directional view cone & heading chevron
@@ -270,8 +445,11 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
     hud.nearbyVehicles,
     hud.gpsRoute,
     hud.gpsTargetPos,
+    hud.ownedProperties,
+    hud.activeEvent,
+    hud.activeMission,
+    hud.policeUnitPositions,
     roads,
-    atlas,
   ]);
 
   return (

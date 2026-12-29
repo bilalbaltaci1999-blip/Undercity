@@ -4,10 +4,13 @@ import {
   createAsphaltTexture,
   createAtmFrontTexture,
   createBillboardTexture,
+  createBrickTexture,
   createCommercialTextures,
+  createConcreteTexture,
   createContactShadowTexture,
   createCorrugatedBumpTexture,
   createCrosswalkTexture,
+  createDistantSkylineTextures,
   createGasPricePylonTexture,
   createGlassMullionBumpTexture,
   createGlassTowerTextures,
@@ -15,14 +18,17 @@ import {
   createHighwayGantryTexture,
   createHospitalCrossTexture,
   createIndustrialTexture,
+  createLampPoolTexture,
   createParkingSignTexture,
   createResidentialTextures,
+  createRoofTexture,
   createRunwayTexture,
   createSidewalkBumpTexture,
   createSidewalkTexture,
   createSignTexture,
   createSpeedSignTexture,
   createStorefrontTexture,
+  createWoodPlankTexture,
 } from './textures';
 
 /**
@@ -100,6 +106,15 @@ export class MaterialLibrary {
   public readonly trashBinMat: THREE.MeshStandardMaterial;
   public readonly neonBlueMat: THREE.MeshStandardMaterial;
   public readonly neonGreenMat: THREE.MeshStandardMaterial;
+  public readonly distantSkylineMat: THREE.MeshStandardMaterial;
+  public readonly terracottaRoofMat: THREE.MeshStandardMaterial;
+  public readonly poolWaterMat: THREE.MeshStandardMaterial;
+  public readonly hedgeMat: THREE.MeshStandardMaterial;
+  public readonly medianMat: THREE.MeshStandardMaterial;
+  public readonly tintedGlassMat: THREE.MeshStandardMaterial;
+  public readonly stopLineMat: THREE.MeshStandardMaterial;
+  public readonly lampPoolMat: THREE.MeshBasicMaterial;
+  public readonly plazaStoneMat: THREE.MeshStandardMaterial;
   public readonly waterUniforms = { uTime: { value: 0 } };
 
   private readonly nightEmissiveMats: THREE.MeshStandardMaterial[] = [];
@@ -113,27 +128,29 @@ export class MaterialLibrary {
     const indBump = createCorrugatedBumpTexture(maxAnisotropy);
     this.texturesToDispose.push(glassBump, asphaltBump, sidewalkBump, indBump);
 
-    // 4 Glass Skyscraper variants with crisp mullion bump relief & env reflections
-    for (let i = 0; i < 4; i++) {
-      const set = createGlassTowerTextures(maxAnisotropy, i + 1);
+    // 6 Glass Skyscraper variants with crisp mullion bump relief + roughnessMap (shiny glass vs matte spandrel)
+    for (let i = 0; i < 6; i++) {
+      const set = createGlassTowerTextures(maxAnisotropy, i);
       this.texturesToDispose.push(set.map, set.emissiveMap);
+      if (set.roughnessMap) this.texturesToDispose.push(set.roughnessMap);
       const mat = new THREE.MeshStandardMaterial({
         map: set.map,
+        roughnessMap: set.roughnessMap,
         bumpMap: glassBump,
-        bumpScale: 0.14,
+        bumpScale: 0.16,
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffdfa8),
         emissiveIntensity: 0.12,
-        roughness: 0.16 + i * 0.04,
-        metalness: 0.76,
-        envMapIntensity: 1.25,
+        roughness: 1.0, // modulated cleanly by roughnessMap (0.10 glass vs 0.72 frames)
+        metalness: 0.78,
+        envMapIntensity: 1.4,
       });
       this.glassTowers.push(mat);
       this.nightEmissiveMats.push(mat);
     }
 
-    // 4 Commercial / Financial variants
-    for (let i = 0; i < 4; i++) {
+    // 6 Commercial / Financial variants (ribbon glass + travertine + precast + dark retail)
+    for (let i = 0; i < 6; i++) {
       const set = createCommercialTextures(maxAnisotropy, i);
       this.texturesToDispose.push(set.map, set.emissiveMap);
       const mat = new THREE.MeshStandardMaterial({
@@ -141,15 +158,15 @@ export class MaterialLibrary {
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffdca0),
         emissiveIntensity: 0.1,
-        roughness: 0.58,
-        metalness: 0.25,
+        roughness: i % 3 === 1 ? 0.42 : 0.62,
+        metalness: i % 3 === 1 ? 0.38 : 0.22,
       });
       this.commercials.push(mat);
       this.nightEmissiveMats.push(mat);
     }
 
-    // 4 Residential stucco variants
-    for (let i = 0; i < 4; i++) {
+    // 6 Residential stucco & brick apartment variants
+    for (let i = 0; i < 6; i++) {
       const set = createResidentialTextures(maxAnisotropy, i);
       this.texturesToDispose.push(set.map, set.emissiveMap);
       const mat = new THREE.MeshStandardMaterial({
@@ -157,17 +174,17 @@ export class MaterialLibrary {
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffcb80),
         emissiveIntensity: 0.12,
-        roughness: 0.82,
-        metalness: 0.06,
+        roughness: 0.84,
+        metalness: 0.05,
       });
       this.residentials.push(mat);
       this.nightEmissiveMats.push(mat);
     }
 
-    // 2 Old Town warm stone / brick tinted variants reusing residential map
-    const oldColors = [0x9c7b63, 0x8a6554];
-    for (let i = 0; i < 2; i++) {
-      const set = createResidentialTextures(maxAnisotropy, i + 4);
+    // 3 Old Town warm stone / brick tinted variants
+    const oldColors = [0xa88268, 0x8e6754, 0x9c8b78];
+    for (let i = 0; i < 3; i++) {
+      const set = createResidentialTextures(maxAnisotropy, i + 3);
       this.texturesToDispose.push(set.map, set.emissiveMap);
       const mat = new THREE.MeshStandardMaterial({
         map: set.map,
@@ -183,31 +200,97 @@ export class MaterialLibrary {
     }
 
     const indTex = createIndustrialTexture(maxAnisotropy);
-    this.texturesToDispose.push(indTex);
+    const roofTex = createRoofTexture(maxAnisotropy);
+    const concreteTex = createConcreteTexture(maxAnisotropy);
+    const woodTex = createWoodPlankTexture(maxAnisotropy);
+    const brickTex = createBrickTexture(maxAnisotropy);
+    const skylineSet = createDistantSkylineTextures(maxAnisotropy);
+    this.texturesToDispose.push(
+      indTex,
+      roofTex,
+      concreteTex,
+      woodTex,
+      brickTex,
+      skylineSet.map,
+      skylineSet.emissiveMap
+    );
+
     this.industrialMat = new THREE.MeshStandardMaterial({
       map: indTex,
       bumpMap: indBump,
-      bumpScale: 0.22,
-      roughness: 0.68,
+      bumpScale: 0.24,
+      roughness: 0.66,
       metalness: 0.48,
     });
 
     this.roofMat = new THREE.MeshStandardMaterial({
-      color: 0x353942,
-      roughness: 0.86,
-      metalness: 0.14,
+      map: roofTex,
+      roughness: 0.9,
+      metalness: 0.1,
     });
 
     this.concreteDarkMat = new THREE.MeshStandardMaterial({
-      color: 0x454a54,
+      map: concreteTex,
       roughness: 0.88,
-      metalness: 0.05,
+      metalness: 0.06,
     });
 
     this.metalTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x767f8c,
-      roughness: 0.34,
-      metalness: 0.85,
+      color: 0x7f8896,
+      roughness: 0.3,
+      metalness: 0.86,
+      envMapIntensity: 1.2,
+    });
+
+    this.distantSkylineMat = new THREE.MeshStandardMaterial({
+      map: skylineSet.map,
+      color: 0xffffff, // subtle per-instance tint via setColorAt
+      emissiveMap: skylineSet.emissiveMap,
+      emissive: new THREE.Color(0xffdca8),
+      emissiveIntensity: 0.14,
+      roughness: 0.42,
+      metalness: 0.55,
+      envMapIntensity: 1.15,
+    });
+    this.nightEmissiveMats.push(this.distantSkylineMat);
+
+    this.terracottaRoofMat = new THREE.MeshStandardMaterial({
+      map: brickTex,
+      color: 0xb85a3b,
+      roughness: 0.86,
+      metalness: 0.04,
+    });
+    this.poolWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: new THREE.Color(0x0369a1),
+      emissiveIntensity: 0.28,
+      roughness: 0.1,
+      metalness: 0.25,
+      envMapIntensity: 1.4,
+    });
+    this.hedgeMat = new THREE.MeshStandardMaterial({
+      color: 0x2c5228,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+    this.medianMat = new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      color: 0x9aa0aa,
+      roughness: 0.86,
+      metalness: 0.04,
+    });
+    this.tintedGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x16212e,
+      roughness: 0.14,
+      metalness: 0.82,
+      envMapIntensity: 1.35,
+    });
+    this.stopLineMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.78,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
 
     const streetTex = createAsphaltTexture(maxAnisotropy, 2, false);
@@ -221,52 +304,42 @@ export class MaterialLibrary {
       map: streetTex,
       bumpMap: asphaltBump,
       bumpScale: 0.08,
-      roughness: 0.84,
-      metalness: 0.06,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      roughness: 0.78,
+      metalness: 0.08,
+      side: THREE.FrontSide,
     });
     this.asphaltArterial = new THREE.MeshStandardMaterial({
       map: arterialTex,
       bumpMap: asphaltBump,
       bumpScale: 0.08,
-      roughness: 0.82,
-      metalness: 0.08,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      roughness: 0.76,
+      metalness: 0.1,
+      side: THREE.FrontSide,
     });
     this.asphaltHighway = new THREE.MeshStandardMaterial({
       map: hwyTex,
       bumpMap: asphaltBump,
       bumpScale: 0.07,
-      roughness: 0.78,
-      metalness: 0.09,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      roughness: 0.74,
+      metalness: 0.12,
+      side: THREE.FrontSide,
     });
     this.asphaltRace = new THREE.MeshStandardMaterial({
       map: arterialTex,
       bumpMap: asphaltBump,
       bumpScale: 0.06,
-      color: 0x8e929b,
-      roughness: 0.76,
-      metalness: 0.08,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      color: 0x9aa0aa,
+      roughness: 0.74,
+      metalness: 0.1,
+      side: THREE.FrontSide,
     });
     this.runwayMat = new THREE.MeshStandardMaterial({
       map: runwayTex,
       bumpMap: asphaltBump,
       bumpScale: 0.07,
-      roughness: 0.85,
-      metalness: 0.05,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      roughness: 0.82,
+      metalness: 0.06,
+      side: THREE.FrontSide,
     });
     this.wetRoadMats.push(
       this.asphaltStreet,
@@ -279,12 +352,28 @@ export class MaterialLibrary {
     this.sidewalkMat = new THREE.MeshStandardMaterial({
       map: sideTex,
       bumpMap: sidewalkBump,
-      bumpScale: 0.12,
-      roughness: 0.9,
+      bumpScale: 0.1,
+      roughness: 0.86,
       metalness: 0.04,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      side: THREE.FrontSide,
+    });
+
+    const lampPoolTex = createLampPoolTexture();
+    this.texturesToDispose.push(lampPoolTex);
+    this.lampPoolMat = new THREE.MeshBasicMaterial({
+      map: lampPoolTex,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: true,
+    });
+
+    this.plazaStoneMat = new THREE.MeshStandardMaterial({
+      map: sideTex,
+      color: 0xc2c8d2,
+      roughness: 0.78,
+      metalness: 0.08,
     });
 
     this.lampPoleMat = new THREE.MeshStandardMaterial({
@@ -388,8 +477,9 @@ export class MaterialLibrary {
 
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.03,
+      roughness: 0.96,
+      metalness: 0.0,
+      side: THREE.FrontSide,
     });
 
     this.poiRingMat = new THREE.MeshBasicMaterial({
@@ -464,8 +554,9 @@ export class MaterialLibrary {
       roughness: 0.75,
     });
     this.woodDeckMat = new THREE.MeshStandardMaterial({
-      color: 0x5c4734,
-      roughness: 0.9,
+      map: woodTex,
+      roughness: 0.88,
+      metalness: 0.02,
     });
     this.craneYellowMat = new THREE.MeshStandardMaterial({
       color: 0xc2881a,
@@ -481,9 +572,12 @@ export class MaterialLibrary {
         map: set.map,
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffdfa8),
-        emissiveIntensity: 0.25,
-        roughness: 0.34,
-        metalness: 0.45,
+        emissiveIntensity: 0.42,
+        roughness: 0.48,
+        metalness: 0.25,
+        side: THREE.FrontSide,
+        transparent: false,
+        depthWrite: true,
       });
       this.storefronts.push(mat);
       this.nightEmissiveMats.push(mat);
@@ -552,9 +646,10 @@ export class MaterialLibrary {
       metalness: 0.08,
     });
     this.fireBrickMat = new THREE.MeshStandardMaterial({
-      color: 0x7f2622,
-      roughness: 0.86,
-      metalness: 0.05,
+      map: brickTex,
+      color: 0xb24a44,
+      roughness: 0.88,
+      metalness: 0.04,
     });
 
     const makeLitSign = (tex: THREE.CanvasTexture, baseIntensity = 0.28) => {
@@ -668,34 +763,50 @@ export class MaterialLibrary {
     });
   }
 
+  private lastNightFactor = -1;
+  private lastWetness = -1;
+  private lastTrafficPhase = -1;
+
   public updateAtmosphere(nightFactor: number, wetness: number, elapsedSec = 0): void {
     // Advance animated water ripple shader
     this.waterUniforms.uTime.value = elapsedSec;
 
-    // Emissive facade windows & civic signage glow warmly as dusk/night approaches
-    const winIntensity = 0.12 + nightFactor * 1.15;
-    for (let i = 0; i < this.nightEmissiveMats.length; i++) {
-      this.nightEmissiveMats[i].emissiveIntensity = winIntensity;
+    const nightDirty = Math.abs(nightFactor - this.lastNightFactor) > 0.004;
+    if (nightDirty) {
+      this.lastNightFactor = nightFactor;
+      // Emissive facade windows & civic signage glow warmly as dusk/night approaches
+      const winIntensity = 0.12 + nightFactor * 1.15;
+      for (let i = 0; i < this.nightEmissiveMats.length; i++) {
+        this.nightEmissiveMats[i].emissiveIntensity = winIntensity;
+      }
+
+      // Streetlamp luminaires & warm ground light pools brighten strongly at night
+      this.lampBulbMat.emissiveIntensity = 0.25 + nightFactor * 2.8;
+      this.lampPoolMat.opacity = Math.max(0, nightFactor * 0.42);
+      this.lampPoolMat.visible = nightFactor > 0.05;
+      this.billboardAccentMat.emissiveIntensity = 0.28 + nightFactor * 0.96;
+      this.neonBlueMat.emissiveIntensity = 0.5 + nightFactor * 1.35;
+      this.neonGreenMat.emissiveIntensity = 0.45 + nightFactor * 1.15;
     }
 
-    // Streetlamp luminaires brighten strongly at night
-    this.lampBulbMat.emissiveIntensity = 0.18 + nightFactor * 2.5;
-    this.billboardAccentMat.emissiveIntensity = 0.24 + nightFactor * 0.92;
-    this.neonBlueMat.emissiveIntensity = 0.45 + nightFactor * 1.3;
-    this.neonGreenMat.emissiveIntensity = 0.4 + nightFactor * 1.1;
-
-    // Wet asphalt glistening during rain
-    const rough = THREE.MathUtils.lerp(0.84, 0.16, wetness);
-    const metal = THREE.MathUtils.lerp(0.06, 0.34, wetness);
-    for (let i = 0; i < this.wetRoadMats.length; i++) {
-      this.wetRoadMats[i].roughness = rough;
-      this.wetRoadMats[i].metalness = metal;
+    const wetDirty = Math.abs(wetness - this.lastWetness) > 0.004;
+    if (wetDirty) {
+      this.lastWetness = wetness;
+      // Wet asphalt glistening during rain
+      const rough = THREE.MathUtils.lerp(0.84, 0.16, wetness);
+      const metal = THREE.MathUtils.lerp(0.06, 0.34, wetness);
+      for (let i = 0; i < this.wetRoadMats.length; i++) {
+        this.wetRoadMats[i].roughness = rough;
+        this.wetRoadMats[i].metalness = metal;
+      }
+      this.sidewalkMat.roughness = THREE.MathUtils.lerp(0.9, 0.3, wetness);
+      this.waterMat.roughness = THREE.MathUtils.lerp(0.12, 0.06, wetness);
     }
-    this.sidewalkMat.roughness = THREE.MathUtils.lerp(0.9, 0.3, wetness);
-    this.waterMat.roughness = THREE.MathUtils.lerp(0.12, 0.06, wetness);
   }
 
   public updateTrafficLights(phase: number): void {
+    if (phase === this.lastTrafficPhase) return;
+    this.lastTrafficPhase = phase;
     // 0 = NS Green, 1 = NS Yellow, 2 = EW Green, 3 = EW Yellow
     this.trafficRedMat.emissiveIntensity = phase === 2 || phase === 3 ? 2.2 : 0.1;
     this.trafficYellowMat.emissiveIntensity = phase === 1 || phase === 3 ? 2.2 : 0.1;
@@ -773,6 +884,15 @@ export class MaterialLibrary {
       this.trashBinMat,
       this.neonBlueMat,
       this.neonGreenMat,
+      this.distantSkylineMat,
+      this.terracottaRoofMat,
+      this.poolWaterMat,
+      this.hedgeMat,
+      this.medianMat,
+      this.tintedGlassMat,
+      this.stopLineMat,
+      this.lampPoolMat,
+      this.plazaStoneMat,
     ];
     for (const m of allMats) m.dispose();
   }

@@ -21,7 +21,12 @@ interface SettingsDrawerProps {
   onSetTimeOfDay: (h: number) => void;
   onSetAutoTime: (enabled: boolean) => void;
   onToggleMute: () => void;
+  onSetVolumes: (master: number, sfx: number, ambience: number) => void;
+  onManualSave: () => void;
   onTrimCache: () => void;
+  onSetSkipIntroAuto: (skip: boolean) => void;
+  onReplayIntro: () => void;
+  onExitToMenu: () => void;
 }
 
 export function SettingsDrawer({
@@ -35,7 +40,12 @@ export function SettingsDrawer({
   onSetTimeOfDay,
   onSetAutoTime,
   onToggleMute,
+  onSetVolumes,
+  onManualSave,
   onTrimCache,
+  onSetSkipIntroAuto,
+  onReplayIntro,
+  onExitToMenu,
 }: SettingsDrawerProps) {
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'latest' | 'updating' | 'offline' | 'unsupported'>('idle');
 
@@ -108,18 +118,20 @@ export function SettingsDrawer({
           {/* Weather */}
           <section>
             <div className="text-xs font-medium text-zinc-400 mb-2">Hava Durumu</div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-5 gap-1">
               {(
                 [
                   ['clear', 'Açık'],
                   ['cloudy', 'Bulutlu'],
                   ['rain', 'Yağmur'],
+                  ['fog', 'Sis'],
+                  ['storm', 'Fırtına'],
                 ] as Array<[WeatherMode, string]>
               ).map(([id, label]) => (
                 <button
                   key={id}
                   onClick={() => onSetWeather(id)}
-                  className={`py-2.5 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+                  className={`py-2 px-1 text-[10px] font-semibold rounded border transition-colors cursor-pointer whitespace-nowrap ${
                     hud.weather === id
                       ? 'bg-red-600 border-red-500 text-white'
                       : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
@@ -181,10 +193,74 @@ export function SettingsDrawer({
               onClick={onToggleMute}
               className="w-full flex items-center justify-between px-3.5 py-2.5 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
             >
-              <span>Ses Efektleri</span>
+              <span>Ses Durumu</span>
               <span className="flex items-center gap-1.5">
                 {hud.muted ? <VolumeX className="w-4 h-4 text-zinc-500" /> : <Volume2 className="w-4 h-4 text-red-400" />}
                 {hud.muted ? 'Kapalı' : 'Açık'}
+              </span>
+            </button>
+
+            <div className="space-y-2.5 px-3 py-3 bg-white/[0.03] border border-white/10 rounded">
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-zinc-400">
+                  <span>Ana Ses</span>
+                  <span className="font-mono-num text-zinc-200">{Math.round(hud.masterVolume * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={hud.masterVolume}
+                  onChange={(e) =>
+                    onSetVolumes(parseFloat(e.target.value), hud.sfxVolume, hud.ambienceVolume)
+                  }
+                  className="uc-range w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-zinc-400">
+                  <span>Efektler</span>
+                  <span className="font-mono-num text-zinc-200">{Math.round(hud.sfxVolume * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={hud.sfxVolume}
+                  onChange={(e) =>
+                    onSetVolumes(hud.masterVolume, parseFloat(e.target.value), hud.ambienceVolume)
+                  }
+                  className="uc-range w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-zinc-400">
+                  <span>Ortam & Yağmur</span>
+                  <span className="font-mono-num text-zinc-200">{Math.round(hud.ambienceVolume * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={hud.ambienceVolume}
+                  onChange={(e) =>
+                    onSetVolumes(hud.masterVolume, hud.sfxVolume, parseFloat(e.target.value))
+                  }
+                  className="uc-range w-full"
+                />
+              </div>
+            </div>
+
+            <button
+              onClick={onManualSave}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
+            >
+              <span>İlerlemeyi Kaydet</span>
+              <span className={hud.saveOk ? 'text-emerald-400 text-[11px]' : 'text-red-400 text-[11px]'}>
+                {hud.saveOk ? 'Hazır / Doğrulandı' : 'Hata'}
               </span>
             </button>
 
@@ -211,6 +287,39 @@ export function SettingsDrawer({
                 {updateLabel}
               </span>
             </button>
+
+            <label className="flex items-center justify-between px-3.5 py-2.5 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 cursor-pointer">
+              <span>Açılışı Otomatik Atla</span>
+              <input
+                type="checkbox"
+                checked={hud.skipIntroAuto}
+                onChange={(e) => onSetSkipIntroAuto(e.target.checked)}
+                className="accent-[#E53945] w-4 h-4"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  onClose();
+                  onReplayIntro();
+                }}
+                className="py-2.5 px-3 bg-white/5 border border-white/10 rounded text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
+              >
+                Açılışı İzle
+              </button>
+              {hud.started && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onExitToMenu();
+                  }}
+                  className="py-2.5 px-3 bg-[#E53945]/18 border border-[#E53945]/45 rounded text-xs font-semibold text-[#F2F2EE] hover:bg-[#E53945]/30 cursor-pointer whitespace-nowrap"
+                >
+                  Ana Menü
+                </button>
+              )}
+            </div>
           </section>
 
           {/* Real Measured Performance Metrics */}
@@ -275,7 +384,7 @@ export function SettingsDrawer({
             <div>WASD / Oklar: Hareket ve sürüş</div>
             <div>Shift: Koşma · Boşluk: Zıplama / El freni</div>
             <div>E: Araca bin / in / Atölye · C: Kamera</div>
-            <div>H: Korna · M: Tam Harita · Fare sürükle: Kamera</div>
+            <div>H: Korna · M: Harita · P: Telefon · Fare: Kamera</div>
           </section>
         </div>
       </div>

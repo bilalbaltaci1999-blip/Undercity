@@ -107,6 +107,11 @@ function buildHospital(mats: MaterialLibrary): THREE.Group {
   g.add(pad);
   // Facade illuminated cross
   addBox(g, mats.hospitalCrossMat, 0, 19.5, 9.5, 6.4, 6.4, 0.4, false);
+  // Manicured entrance hedges & rooftop HVAC units
+  addBox(g, mats.hedgeMat, -18, 0.25, 25.5, 16, 0.9, 1.3, false);
+  addBox(g, mats.hedgeMat, 18, 0.25, 25.5, 16, 0.9, 1.3, false);
+  addBox(g, mats.metalTrimMat, -4, 27.6, -10, 6.5, 2.2, 4.5, false);
+  addBox(g, mats.metalTrimMat, 2, 27.6, -10, 4.2, 2.0, 3.8, false);
   return g;
 }
 
@@ -236,8 +241,18 @@ function buildSupermarket(mats: MaterialLibrary): THREE.Group {
   addBox(g, mats.neonGreenMat, 0, 8.4, 10.35, 48.2, 0.55, 0.35, false);
   addBox(g, mats.supermarketSignMat, 0, 9.2, 10.4, 20, 3.6, 0.45, false);
   addBox(g, mats.roofMat, 0, 9.02, -4, 49.4, 0.85, 29.4);
-  // Parking cart return shelter
+  // Parking cart return shelter & painted parking stalls
   addBox(g, mats.metalTrimMat, -16, 0.22, 16, 3.5, 2.2, 7.5);
+  for (let px = -6; px <= 22; px += 4.5) {
+    addBox(g, mats.stopLineMat, px, 0.23, 17.5, 0.22, 0.04, 5.2, false);
+  }
+  addBox(g, mats.parkedCarMat, -3.7, 0.52, 17.5, 1.9, 0.72, 4.2);
+  addBox(g, mats.tintedGlassMat, -3.7, 1.12, 17.2, 1.58, 0.52, 2.0, false);
+  addBox(g, mats.parkedCarMat, 9.8, 0.52, 17.5, 1.9, 0.72, 4.2);
+  addBox(g, mats.tintedGlassMat, 9.8, 1.12, 17.2, 1.58, 0.52, 2.0, false);
+  // Rooftop HVAC units
+  addBox(g, mats.metalTrimMat, -10, 9.87, -8, 4.8, 1.9, 4.2, false);
+  addBox(g, mats.metalTrimMat, 12, 9.87, -2, 5.2, 1.8, 3.6, false);
   return g;
 }
 
@@ -318,6 +333,7 @@ function buildCafeTerrace(mats: MaterialLibrary): THREE.Group {
     g.add(umb);
     addBox(g, mats.woodDeckMat, ux, 0.49, 6.5, 2.0, 0.82, 2.0, false);
   }
+  addBox(g, mats.hedgeMat, 0, 0.24, 13.5, 24, 0.88, 1.1, false);
   return g;
 }
 
@@ -369,7 +385,9 @@ export function addCivicLandmarksToChunk(
     }
 
     const wy = groundHeightAt(lm.x, lm.z);
-    built.position.set(lx, wy - 0.15, lz);
+    // Deep slope-safe foundation skirt so civic plazas never expose floating corners on hills
+    addBox(built, mats.concreteDarkMat, 0, -1.8, 0, lm.halfW * 2.1, 1.95, lm.halfD * 2.1, false);
+    built.position.set(lx, wy - 0.12, lz);
     built.rotation.y = lm.rotY;
     group.add(built);
 

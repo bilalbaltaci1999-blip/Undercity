@@ -255,9 +255,29 @@ export function terrainColorAt(x: number, z: number, y: number): [number, number
   const desert = desertFactorAt(x, z);
 
   // Underwater seabed
-  if (y < WATER_LEVEL + 0.2) return [0.12, 0.29, 0.36];
-  // Warm golden beach sand around entire coastline
-  if (y < 2.2) return [0.78, 0.72, 0.52];
+  if (y < WATER_LEVEL + 0.2) return [0.1, 0.28, 0.36];
+
+  const inAirport = x > -4650 && x < -2520 && z > -1150 && z < 150;
+  const inPort = x > -3280 && x < -2020 && z > 1880 && z < 2680;
+  const inLogistics = Math.hypot(x - 3250, z - 1380) < 880;
+  const inRace = Math.hypot((x - 3750) * 0.9, z + 380) < 820;
+  const inMetro = Math.hypot(x, z + 40) < 1680;
+  const inWestTown = Math.hypot(x + 3650, z - 980) < 560;
+
+  // Airport & Port concrete aprons
+  if (inAirport || inPort) return [0.33, 0.35, 0.38];
+  // Raceway manicured infield grass
+  if (inRace) return [0.24, 0.36, 0.2];
+  // Industrial / Logistics concrete pad
+  if (inLogistics) return [0.31, 0.32, 0.34];
+  // Central urban & West Town granite/concrete pad (prevents downtown turning into beach sand!)
+  if (inMetro || inWestTown) {
+    const urbanTex = fbm2D(x, z, 280, 2, 137);
+    const v = 0.25 + urbanTex * 0.06;
+    return [v, v + 0.015, v + 0.035];
+  }
+  // Warm golden beach sand strictly on natural coastal shorelines
+  if (y < 2.2) return [0.76, 0.69, 0.5];
   // High rocky alpine slate peaks
   if (y > 88 && desert < 0.3) return [0.44, 0.45, 0.46];
   if (y > 52 && desert < 0.3) return [0.34, 0.37, 0.32];
@@ -266,18 +286,7 @@ export function terrainColorAt(x: number, z: number, y: number): [number, number
     const strata = (Math.sin(y * 0.38) * 0.5 + 0.5) * 0.1;
     return [0.74 + strata * 0.6, 0.56 + strata * 0.5, 0.34];
   }
-  // Central urban concrete pad
-  if (Math.hypot(x, z + 50) < 1680) return [0.33, 0.34, 0.36];
-  // Airport & Port concrete
-  if (
-    (x > -4650 && x < -2520 && z > -1150 && z < 150) ||
-    (x > -3280 && x < -2020 && z > 1880 && z < 2680)
-  ) {
-    return [0.35, 0.36, 0.37];
-  }
-  // Industrial/Logistics pad
-  if (Math.hypot(x - 3250, z - 1380) < 880) return [0.34, 0.34, 0.32];
   // Rich deep pine forest & olive coastal meadows
   const lush = fbm2D(x, z, 520, 2, 137);
-  return [0.22 + lush * 0.08, 0.34 + lush * 0.11, 0.17 + lush * 0.05];
+  return [0.21 + lush * 0.08, 0.34 + lush * 0.11, 0.17 + lush * 0.05];
 }

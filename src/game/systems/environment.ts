@@ -32,6 +32,10 @@ export class EnvironmentSystem {
   private baseFogNear: number;
   private baseFogFar: number;
   private wetness = 0;
+  private overcastCur = 0;
+  private fogMulCur = 1.0;
+  private lightningFlash = 0;
+  private lightningCooldown = 9;
 
   constructor(scene: THREE.Scene, config: GraphicsConfig) {
     this.baseFogNear = config.fogNear;
@@ -50,14 +54,14 @@ export class EnvironmentSystem {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00045;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.00038;
+    this.sunLight.shadow.normalBias = 0.048;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    // Cool rim backlight for dramatic silhouette separation
-    this.rimLight = new THREE.DirectionalLight(0x6c96c2, 0.6);
-    this.rimLight.position.set(-120, 80, -140);
+    // Cool sky rim backlight for crisp silhouette separation on glass skyscrapers
+    this.rimLight = new THREE.DirectionalLight(0x6e9fd4, 0.72);
+    this.rimLight.position.set(-130, 88, -150);
     scene.add(this.rimLight);
 
     this.fog = new THREE.Fog(0x7ca2c9, config.fogNear, config.fogFar);
@@ -247,7 +251,7 @@ export class EnvironmentSystem {
     focusY: number,
     focusZ: number,
     elapsedSec = 0
-  ): { nightFactor: number; wetness: number } {
+  ): { nightFactor: number; wetness: number; thunderTriggered: boolean } {
     // Solar elevation angle: noon (12) = peak, midnight (0/24) = below horizon
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
     const elev = Math.sin(sunAngle); // -1..1
@@ -259,19 +263,41 @@ export class EnvironmentSystem {
       Math.max(0, 1 - Math.abs(elev - 0.08) / 0.28) * (weather === 'clear' ? 1 : 0.42);
     const nightFactor = 1 - dayFactor;
 
-    const overcast = weather === 'cloudy' ? 0.52 : weather === 'rain' ? 0.85 : 0;
+    const targetOvercast =
+      weather === 'storm'
+        ? 0.96
+        : weather === 'rain'
+          ? 0.85
+          : weather === 'fog'
+            ? 0.72
+            : weather === 'cloudy'
+              ? 0.52
+              : 0;
+    this.overcastCur = THREE.MathUtils.damp(this.overcastCur, targetOvercast, 0.9, dt);
+    const overcast = this.overcastCur;
 
-    // Rich horizon & zenith sky gradient (GTA V sunny coast / sunset / neon night)
+    let thunderTriggered = false;
+    if (weather === 'storm') {
+      this.lightningCooldown -= dt;
+      if (this.lightningCooldown <= 0) {
+        this.lightningFlash = 1.0;
+        this.lightningCooldown = 7 + Math.random() * 11;
+        thunderTriggered = true;
+      }
+    }
+    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
+
+    // Rich horizon & zenith sky gradient (sunny coast / sunset / glowing metropolitan night haze)
     _skyColor.setRGB(
-      THREE.MathUtils.lerp(0.035, 0.46, dayFactor) + sunsetFactor * 0.42,
-      THREE.MathUtils.lerp(0.05, 0.62, dayFactor) + sunsetFactor * 0.12,
-      THREE.MathUtils.lerp(0.11, 0.8, dayFactor) - sunsetFactor * 0.16
+      THREE.MathUtils.lerp(0.095, 0.46, dayFactor) + sunsetFactor * 0.42,
+      THREE.MathUtils.lerp(0.115, 0.62, dayFactor) + sunsetFactor * 0.12,
+      THREE.MathUtils.lerp(0.205, 0.8, dayFactor) - sunsetFactor * 0.16
     );
     const zenith = this.skyUniforms.uZenith.value;
     zenith.setRGB(
-      THREE.MathUtils.lerp(0.015, 0.12, dayFactor) + sunsetFactor * 0.14,
-      THREE.MathUtils.lerp(0.025, 0.34, dayFactor) + sunsetFactor * 0.02,
-      THREE.MathUtils.lerp(0.075, 0.68, dayFactor) - sunsetFactor * 0.14
+      THREE.MathUtils.lerp(0.025, 0.12, dayFactor) + sunsetFactor * 0.14,
+      THREE.MathUtils.lerp(0.04, 0.34, dayFactor) + sunsetFactor * 0.02,
+      THREE.MathUtils.lerp(0.105, 0.68, dayFactor) - sunsetFactor * 0.14
     );
 
     if (overcast > 0) {
@@ -294,10 +320,20 @@ export class EnvironmentSystem {
     this.starMat.opacity = Math.max(0, (nightFactor - 0.35) * 1.15) * (1 - overcast * 0.9);
     this.stars.visible = this.starMat.opacity > 0.02;
 
-    // Dynamic fog tightness in rain/overcast relative to selected graphics profile
-    const rainFogMul = weather === 'rain' ? 0.56 : weather === 'cloudy' ? 0.8 : 1.05;
-    this.fog.near = Math.max(85, this.baseFogNear * rainFogMul);
-    this.fog.far = Math.max(460, this.baseFogFar * rainFogMul);
+    // Dynamic fog tightness smoothed across all 5 weather modes
+    const targetFogMul =
+      weather === 'fog'
+        ? 0.34
+        : weather === 'storm'
+          ? 0.44
+          : weather === 'rain'
+            ? 0.56
+            : weather === 'cloudy'
+              ? 0.8
+              : 1.05;
+    this.fogMulCur = THREE.MathUtils.damp(this.fogMulCur, targetFogMul, 0.9, dt);
+    this.fog.near = Math.max(55, this.baseFogNear * this.fogMulCur);
+    this.fog.far = Math.max(290, this.baseFogFar * this.fogMulCur);
 
     // Sun / moon directional light positioning snapped to shadow texel grid for shimmer-free shadows
     const lightElev = elev >= -0.05 ? Math.max(0.2, elev) : Math.max(0.25, -elev);
@@ -321,37 +357,46 @@ export class EnvironmentSystem {
       );
       this.sunLight.intensity = THREE.MathUtils.lerp(0.85, 2.55, dayFactor) * (1 - overcast * 0.52);
     } else {
-      // Cool moonlight at night
-      _sunColor.setRGB(0.5, 0.64, 0.9);
-      this.sunLight.intensity = 0.72 * (1 - overcast * 0.35);
+      // Crisp cool-blue moonlight key at night for clear road, curb & car separation
+      _sunColor.setRGB(0.62, 0.74, 0.96);
+      this.sunLight.intensity = 1.05 * (1 - overcast * 0.32);
+    }
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.95, 0.72, dayFactor);
+    if (this.lightningFlash > 0.02) {
+      this.sunLight.intensity += this.lightningFlash * 2.4;
+      _sunColor.lerp(new THREE.Color(0xdbeafe), this.lightningFlash * 0.65);
+      _skyColor.lerp(new THREE.Color(0x93c5fd), this.lightningFlash * 0.35);
+      (scene.background as THREE.Color).copy(_skyColor);
+      this.fog.color.copy(_skyColor);
     }
     this.sunLight.color.copy(_sunColor);
     this.skyUniforms.uSunColor.value.copy(_sunColor);
 
     _hemiSky.setRGB(
-      THREE.MathUtils.lerp(0.12, 0.58, dayFactor) + sunsetFactor * 0.2,
-      THREE.MathUtils.lerp(0.15, 0.7, dayFactor),
-      THREE.MathUtils.lerp(0.26, 0.9, dayFactor)
+      THREE.MathUtils.lerp(0.24, 0.58, dayFactor) + sunsetFactor * 0.2,
+      THREE.MathUtils.lerp(0.31, 0.7, dayFactor),
+      THREE.MathUtils.lerp(0.5, 0.9, dayFactor)
     );
     _hemiGround.setRGB(
-      THREE.MathUtils.lerp(0.06, 0.22, dayFactor),
-      THREE.MathUtils.lerp(0.06, 0.2, dayFactor),
-      THREE.MathUtils.lerp(0.08, 0.17, dayFactor)
+      THREE.MathUtils.lerp(0.22, 0.22, dayFactor),
+      THREE.MathUtils.lerp(0.18, 0.2, dayFactor),
+      THREE.MathUtils.lerp(0.14, 0.17, dayFactor)
     );
     this.hemiLight.color.copy(_hemiSky);
     this.hemiLight.groundColor.copy(_hemiGround);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.6, 0.95, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(1.08, 0.98, dayFactor);
 
     // Smooth asphalt wetness accumulation / drying
-    const targetWet = weather === 'rain' ? 1.0 : 0.0;
-    this.wetness = THREE.MathUtils.damp(this.wetness, targetWet, weather === 'rain' ? 0.65 : 0.2, dt);
+    const isWetWeather = weather === 'rain' || weather === 'storm';
+    const targetWet = isWetWeather ? 1.0 : 0.0;
+    this.wetness = THREE.MathUtils.damp(this.wetness, targetWet, isWetWeather ? 0.65 : 0.2, dt);
 
-    // Animate rain particles around the player
-    if (weather === 'rain') {
+    // Animate rain particles around the player (rain & storm)
+    if (isWetWeather) {
       this.rainPoints.visible = true;
       this.rainPoints.position.set(focusX, focusY, focusZ);
       const pos = this.rainPositions;
-      const fall = 38 * dt;
+      const fall = (weather === 'storm' ? 48 : 38) * dt;
       for (let i = 0; i < this.maxRain; i++) {
         const idx = i * 3 + 1;
         pos[idx] -= fall;
@@ -364,7 +409,7 @@ export class EnvironmentSystem {
       this.rainPoints.visible = false;
     }
 
-    return { nightFactor, wetness: this.wetness };
+    return { nightFactor, wetness: this.wetness, thunderTriggered };
   }
 
   public dispose(): void {

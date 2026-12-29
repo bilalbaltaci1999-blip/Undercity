@@ -1,8 +1,14 @@
 export type GraphicsQuality = 'low' | 'medium' | 'high';
-export type WeatherMode = 'clear' | 'cloudy' | 'rain';
+export type WeatherMode = 'clear' | 'cloudy' | 'rain' | 'fog' | 'storm';
 export type TimePreset = 'dawn' | 'day' | 'sunset' | 'night';
 export type CameraMode = 'follow' | 'far' | 'hood';
 export type VehicleKind = 'coupe' | 'sedan' | 'moto';
+export type GamePhase = 'loading' | 'intro' | 'menu' | 'playing';
+
+export interface LoadState {
+  progress: number; // 0..100 real progress
+  status: string;
+}
 
 export type DistrictId =
   | 'downtown'
@@ -149,6 +155,13 @@ export interface GraphicsConfig {
 
 export interface HudSnapshot {
   started: boolean;
+  phase: GamePhase;
+  loadProgress: number;
+  loadStatus: string;
+  introTime: number;
+  introDuration: number;
+  audioBlocked: boolean;
+  skipIntroAuto: boolean;
   x: number;
   y: number;
   z: number;
@@ -174,11 +187,12 @@ export interface HudSnapshot {
   drawCalls: number;
   triangles: number;
   prompt: {
-    type: 'vehicle' | 'poi';
+    type: 'vehicle' | 'poi' | 'shop' | 'property' | 'event' | 'mission' | 'npc';
     label: string;
     action: string;
     poiId?: string;
     poiKind?: InteractablePOI['kind'];
+    refId?: string;
   } | null;
   gpsTargetName: string | null;
   gpsTargetPos: WorldPoint | null;
@@ -198,6 +212,207 @@ export interface HudSnapshot {
   raceLapTime: number;
   raceBestLap: number | null;
   vehicleSurface: string;
+  // Open-world gameplay state
+  cash: number;
+  reputation: number;
+  health: number;
+  maxHealth: number;
+  wantedLevel: number; // 0..5
+  wantedHeat: number; // 0..100 continuous cooldown bar
+  policeChasing: boolean;
+  policeUnitCount: number;
+  policeUnitPositions: WorldPoint[];
+  inSafeZone: boolean;
+  activeInterior: InteriorState | null;
+  activeMission: ActiveMissionHud | null;
+  missionsSummary: MissionHudItem[];
+  activeEvent: CityEventHud | null;
+  notifications: GameNotification[];
+  ownedItems: string[];
+  ownedProperties: string[];
+  saveOk: boolean;
+  lastSavedAt: number | null;
+  masterVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  ambienceVolume: number; // 0..1
+  discoveredCountPct: number;
+  completedMissionCount: number;
+  completedEventCount: number;
+  crimeCount: number;
+  ledger: Array<{ id: string; delta: number; reason: string; timestamp: number }>;
+  worldVehicles: Array<{
+    id: string;
+    kind: VehicleKind;
+    name: string;
+    x: number;
+    z: number;
+    distM: number;
+    active: boolean;
+    speedKmh: number;
+  }>;
+  radioPlaying: boolean;
+  radioStation: number;
+  radioVolume: number;
+}
+
+export type MissionStatus =
+  | 'locked'
+  | 'available'
+  | 'active'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type MissionObjectiveType = 'reach' | 'talk' | 'pickup' | 'event' | 'deliver';
+
+export interface MissionStepDef {
+  id: string;
+  type: MissionObjectiveType;
+  label: string;
+  x: number;
+  z: number;
+  radius: number;
+  timerSec?: number;
+}
+
+export interface MissionDef {
+  id: string;
+  title: string;
+  category: 'story' | 'delivery' | 'exploration' | 'street';
+  summary: string;
+  giverName: string;
+  startX: number;
+  startZ: number;
+  rewardCash: number;
+  rewardRep: number;
+  requiresMissionId?: string;
+  minDiscovered?: number;
+  repeatable?: boolean;
+  steps: MissionStepDef[];
+}
+
+export interface MissionHudItem {
+  id: string;
+  title: string;
+  category: MissionDef['category'];
+  summary: string;
+  giverName: string;
+  status: MissionStatus;
+  rewardCash: number;
+  rewardRep: number;
+  startX: number;
+  startZ: number;
+  repeatable: boolean;
+}
+
+export interface ActiveMissionHud {
+  id: string;
+  title: string;
+  stepIndex: number;
+  stepCount: number;
+  stepLabel: string;
+  targetX: number;
+  targetZ: number;
+  distanceM: number;
+  timeLeftSec: number | null;
+  rewardCash: number;
+}
+
+export type CityEventKind = 'accident' | 'argument' | 'stranded' | 'cache' | 'street_race';
+
+export interface CityEventHud {
+  id: string;
+  kind: CityEventKind;
+  title: string;
+  description: string;
+  actionLabel: string;
+  x: number;
+  z: number;
+  distanceM: number;
+  rewardCash: number;
+  timeLeftSec: number;
+  stage: 'active' | 'resolved';
+}
+
+export interface ShopDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  z: number;
+  radius: number;
+  category: 'market' | 'auto' | 'gear';
+}
+
+export interface ShopItemDef {
+  id: string;
+  shopId: string;
+  name: string;
+  description: string;
+  price: number;
+  kind: 'consumable' | 'permanent' | 'paint_pack';
+  healAmount?: number;
+  clearWanted?: boolean;
+}
+
+export interface PropertyDef {
+  id: string;
+  name: string;
+  districtName: string;
+  description: string;
+  price: number;
+  x: number;
+  z: number;
+  radius: number;
+  interiorLabel: string;
+  accentColor: string;
+}
+
+export interface InteriorState {
+  propertyId: string;
+  name: string;
+  exitX: number;
+  exitZ: number;
+  isOwned: boolean;
+  safeZone: boolean;
+}
+
+export type CrimeCategory =
+  | 'speeding'
+  | 'collision_traffic'
+  | 'collision_npc'
+  | 'restricted_area'
+  | 'property_damage'
+  | 'evasion';
+
+export interface CrimeLogEntry {
+  id: string;
+  category: CrimeCategory;
+  severity: number; // 1..3
+  timestamp: number;
+  x: number;
+  z: number;
+  witnessed: boolean;
+}
+
+export interface GameNotification {
+  id: string;
+  title: string;
+  message: string;
+  tone: 'info' | 'success' | 'warning' | 'danger';
+  createdAt: number;
+  read: boolean;
+}
+
+export interface ContactEntry {
+  id: string;
+  name: string;
+  role: string;
+  district: string;
+  actionType: 'mission_gps' | 'shop_gps' | 'property_gps' | 'taxi_dispatch';
+  x: number;
+  z: number;
+  message: string;
 }
 
 export interface InputState {

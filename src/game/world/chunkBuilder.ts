@@ -44,6 +44,16 @@ const _color = new THREE.Color();
 // Shared low-overhead unit primitives reused by instanced props & buildings
 const sharedUnitBox = new THREE.BoxGeometry(1, 1, 1);
 sharedUnitBox.translate(0, 0.5, 0); // Bottom-center pivot for crisp grounding!
+const sharedOctagonGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
+sharedOctagonGeo.translate(0, 0.5, 0);
+const sharedCylTowerGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
+sharedCylTowerGeo.translate(0, 0.5, 0);
+const sharedRoofPyramidGeo = new THREE.ConeGeometry(0.72, 1, 4);
+sharedRoofPyramidGeo.rotateY(Math.PI / 4);
+sharedRoofPyramidGeo.translate(0, 0.5, 0);
+const sharedSawtoothGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 3);
+sharedSawtoothGeo.rotateZ(Math.PI / 2);
+sharedSawtoothGeo.translate(0, 0.25, 0);
 
 const sharedLampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 7.6, 6);
 sharedLampPoleGeo.translate(0, 3.8, 0);
@@ -51,6 +61,9 @@ const sharedLampArmGeo = new THREE.BoxGeometry(2.1, 0.12, 0.14);
 sharedLampArmGeo.translate(0.95, 7.5, 0);
 const sharedLampBulbGeo = new THREE.BoxGeometry(0.75, 0.16, 0.3);
 sharedLampBulbGeo.translate(1.65, 7.36, 0);
+const sharedLampPoolGeo = new THREE.PlaneGeometry(14.0, 14.0);
+sharedLampPoolGeo.rotateX(-Math.PI / 2);
+sharedLampPoolGeo.translate(1.65, 0.11, 0);
 
 const sharedTrunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 3.8, 6);
 sharedTrunkGeo.translate(0, 1.9, 0);
@@ -63,6 +76,13 @@ const sharedParkedBodyGeo = new THREE.BoxGeometry(1.9, 0.65, 4.2);
 sharedParkedBodyGeo.translate(0, 0.6, 0);
 const sharedParkedCabinGeo = new THREE.BoxGeometry(1.62, 0.52, 2.05);
 sharedParkedCabinGeo.translate(0, 1.18, -0.2);
+
+const sharedHedgeGeo = new THREE.BoxGeometry(1.15, 0.82, 4.8);
+sharedHedgeGeo.translate(0, 0.41, 0);
+const sharedJerseyGeo = new THREE.BoxGeometry(0.68, 0.96, 3.2);
+sharedJerseyGeo.translate(0, 0.48, 0);
+const sharedCafeTableGeo = new THREE.CylinderGeometry(0.62, 0.55, 0.78, 8);
+sharedCafeTableGeo.translate(0, 0.39, 0);
 
 // Procedural 7-frond arched palm crown (1 draw call for all instanced palms)
 function createPalmCrownGeometry(): THREE.BufferGeometry {
@@ -161,6 +181,20 @@ sharedSignPostGeo.translate(0, 1.55, 0);
 const sharedSpeedDiscGeo = new THREE.CircleGeometry(0.46, 16);
 sharedSpeedDiscGeo.translate(0, 2.95, 0.06);
 
+function addFoundationSkirt(
+  bGroup: THREE.Group,
+  mats: MaterialLibrary,
+  w: number,
+  d: number
+): void {
+  // Recessed deep concrete plinth strictly below flat terrain (only prevents gaps on steep hillside lots)
+  const skirt = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+  skirt.position.y = -2.6;
+  skirt.scale.set(w * 0.96, 2.62, d * 0.96);
+  skirt.receiveShadow = true;
+  bGroup.add(skirt);
+}
+
 function makeBuildingVariant(
   parent: THREE.Group,
   mats: MaterialLibrary,
@@ -175,185 +209,352 @@ function makeBuildingVariant(
   rng: () => number
 ): void {
   const bGroup = new THREE.Group();
-  bGroup.position.set(lx, wy - 0.3, lz); // slight skirt embed for sloped hills
+  bGroup.position.set(lx, wy - 0.12, lz);
   bGroup.rotation.y = rotY;
+  addFoundationSkirt(bGroup, mats, w, d);
 
   const zone = district.zoneType;
   const neonMats = [mats.neonCyanMat, mats.neonAmberMat, mats.billboardAccentMat];
 
-  if (zone === 'highrise' || (zone === 'core' && h > 52) || (zone === 'commercial' && h > 58)) {
+  if (zone === 'highrise' || (zone === 'core' && h > 48) || (zone === 'commercial' && h > 56)) {
     const facade = mats.glassTowers[Math.floor(rng() * mats.glassTowers.length)];
     const storefront = mats.storefronts[Math.floor(rng() * mats.storefronts.length)];
     const accent = neonMats[Math.floor(rng() * neonMats.length)];
+    const archRoll = rng();
 
-    // 1. Illuminated retail lobby podium base + cornice overhang
-    const podH = Math.min(10.5, Math.max(5.5, h * 0.14));
+    // 1. Grounded lobby podium base + corner pilasters + entrance canopy + projecting cornice
+    const podH = Math.min(10.5, Math.max(5.8, h * 0.14));
+    const isRound = archRoll > 0.62;
+    const isOct = archRoll > 0.36 && archRoll <= 0.62;
+
     const podium = new THREE.Mesh(sharedUnitBox, storefront);
-    podium.scale.set(w * 1.04, podH, d * 1.04);
+    podium.position.y = -0.35;
+    podium.scale.set(w * 1.03, podH + 0.35, d * 1.03);
     podium.castShadow = true;
     podium.receiveShadow = true;
     bGroup.add(podium);
 
-    const podCornice = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-    podCornice.position.y = podH;
-    podCornice.scale.set(w * 1.08, 0.65, d * 1.08);
-    bGroup.add(podCornice);
-
-    // 2. Main curtain-wall shaft
-    const shaftH = h * 0.68;
-    const shaftW = w * 0.92;
-    const shaftD = d * 0.92;
-    const shaft = new THREE.Mesh(sharedUnitBox, facade);
-    shaft.position.y = podH + 0.65;
-    shaft.scale.set(shaftW, shaftH, shaftD);
-    shaft.castShadow = true;
-    shaft.receiveShadow = true;
-    bGroup.add(shaft);
-
-    // Corner vertical architectural fins for crisp sunlit skyline depth
-    const finW = Math.max(0.7, shaftW * 0.045);
-    const finD = Math.max(0.7, shaftD * 0.045);
+    // Corner structural masonry pilasters anchor the podium crisply to the sidewalk
+    const pilW = Math.max(1.1, Math.min(2.2, w * 0.08));
+    const pilD = Math.max(1.1, Math.min(2.2, d * 0.08));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const fin = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-        fin.position.set(sx * shaftW * 0.49, podH + 0.65, sz * shaftD * 0.49);
-        fin.scale.set(finW, shaftH + 0.5, finD);
-        bGroup.add(fin);
+        const pil = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+        pil.position.set(sx * w * 0.505, -0.35, sz * d * 0.505);
+        pil.scale.set(pilW, podH + 0.4, pilD);
+        bGroup.add(pil);
       }
     }
 
-    // 3. Setback upper tier
-    const tierY = podH + 0.65 + shaftH;
-    const tierH = h * 0.18;
-    const tierW = w * 0.68;
-    const tierD = d * 0.68;
-    const tier = new THREE.Mesh(sharedUnitBox, facade);
-    tier.position.y = tierY;
-    tier.scale.set(tierW, tierH, tierD);
-    tier.castShadow = true;
-    bGroup.add(tier);
+    // Subtle illuminated lobby fascia strip & projecting steel canopy
+    const lobbyBand = new THREE.Mesh(sharedUnitBox, accent);
+    lobbyBand.position.set(0, podH - 0.55, 0);
+    lobbyBand.scale.set(w * 1.045, 0.34, d * 1.045);
+    bGroup.add(lobbyBand);
 
-    // 4. Parapet crown + glowing neon skyline accent band
-    const crownY = tierY + tierH;
-    const crown = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-    crown.position.y = crownY;
-    crown.scale.set(tierW + 1.1, 1.35, tierD + 1.1);
-    bGroup.add(crown);
+    const podCornice = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+    podCornice.position.y = podH;
+    podCornice.scale.set(w * 1.06, 0.68, d * 1.06);
+    bGroup.add(podCornice);
 
-    if (rng() > 0.25) {
-      const glowBand = new THREE.Mesh(sharedUnitBox, accent);
+    if (isRound || isOct) {
+      // Archetype 1: Cylindrical or Octagonal Glass Supertall Tower
+      const geo = isRound ? sharedCylTowerGeo : sharedOctagonGeo;
+      const rad = Math.min(w, d) * 0.92;
+      const shaftH = h * 0.66;
+      const shaft = new THREE.Mesh(geo, facade);
+      shaft.position.y = podH + 0.72;
+      shaft.scale.set(rad, shaftH, rad);
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      bGroup.add(shaft);
+
+      // Sky-lobby mechanical collar band
+      const collar = new THREE.Mesh(geo, mats.metalTrimMat);
+      collar.position.y = podH + 0.72 + shaftH * 0.56;
+      collar.scale.set(rad * 1.05, 2.2, rad * 1.05);
+      bGroup.add(collar);
+
+      // Stepped upper glass crown tier
+      const tierY = podH + 0.72 + shaftH;
+      const tierH = h * 0.2;
+      const tier = new THREE.Mesh(geo, facade);
+      tier.position.y = tierY;
+      tier.scale.set(rad * 0.72, tierH, rad * 0.72);
+      tier.castShadow = true;
+      bGroup.add(tier);
+
+      const crownY = tierY + tierH;
+      const crown = new THREE.Mesh(geo, mats.metalTrimMat);
+      crown.position.y = crownY;
+      crown.scale.set(rad * 0.78, 1.5, rad * 0.78);
+      bGroup.add(crown);
+
+      const glowBand = new THREE.Mesh(geo, accent);
       glowBand.position.y = crownY - 0.55;
-      glowBand.scale.set(tierW + 1.35, 0.55, tierD + 1.35);
+      glowBand.scale.set(rad * 0.8, 0.55, rad * 0.8);
       bGroup.add(glowBand);
-    }
 
-    // 5. Mechanical penthouse, helipad (on wide tall towers), water tank & spire
-    const roofY = crownY + 1.35;
-    if (w > 20 && d > 20 && h > 68 && rng() > 0.35) {
-      const heli = new THREE.Mesh(sharedHelipadPlaneGeo, mats.helipadMat);
-      heli.position.set(0, roofY + 0.12, 0);
-      const padScale = Math.min(tierW, tierD) * 0.072;
-      heli.scale.set(padScale, 1, padScale);
-      bGroup.add(heli);
-    } else {
-      const pent = new THREE.Mesh(sharedUnitBox, mats.roofMat);
-      pent.position.set(w * 0.08, roofY, -d * 0.06);
-      pent.scale.set(w * 0.28, 3.8, d * 0.28);
-      bGroup.add(pent);
-
-      if (rng() > 0.45) {
-        const tank = new THREE.Mesh(sharedRoofTankGeo, mats.metalTrimMat);
-        tank.position.set(-w * 0.14, roofY, d * 0.1);
-        bGroup.add(tank);
-      }
-    }
-
-    if (rng() > 0.42) {
-      const spireH = 14 + rng() * 16;
-      const spire = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-      spire.position.set(tierW * 0.22, roofY, -tierD * 0.22);
-      spire.scale.set(0.55, spireH, 0.55);
+      const spireH = 14 + rng() * 18;
+      const spire = new THREE.Mesh(sharedCylTowerGeo, mats.metalTrimMat);
+      spire.position.y = crownY + 1.5;
+      spire.scale.set(0.65, spireH, 0.65);
       bGroup.add(spire);
       const beacon = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
-      beacon.position.set(tierW * 0.22, roofY + spireH, -tierD * 0.22);
-      beacon.scale.set(0.95, 0.95, 0.95);
+      beacon.position.y = crownY + 1.5 + spireH;
+      beacon.scale.set(1.0, 1.0, 1.0);
       bGroup.add(beacon);
+    } else {
+      // Archetype 2: Stepped Art-Deco / Corporate Twin-Setback Tower
+      const shaftH = h * 0.62;
+      const shaftW = w * 0.92;
+      const shaftD = d * 0.92;
+      const shaft = new THREE.Mesh(sharedUnitBox, facade);
+      shaft.position.y = podH + 0.72;
+      shaft.scale.set(shaftW, shaftH, shaftD);
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      bGroup.add(shaft);
+
+      // Corner vertical structural fins
+      const finW = Math.max(0.75, shaftW * 0.05);
+      const finD = Math.max(0.75, shaftD * 0.05);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const fin = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+          fin.position.set(sx * shaftW * 0.49, podH + 0.72, sz * shaftD * 0.49);
+          fin.scale.set(finW, shaftH + 0.8, finD);
+          bGroup.add(fin);
+        }
+      }
+
+      // Recessed mid-upper setback wing (asymmetric for authentic skyline variety)
+      const tierY = podH + 0.72 + shaftH;
+      const tierH = h * 0.24;
+      const tierW = w * 0.68;
+      const tierD = d * 0.66;
+      const shiftX = (rng() - 0.5) * (shaftW - tierW) * 0.45;
+      const tier = new THREE.Mesh(sharedUnitBox, facade);
+      tier.position.set(shiftX, tierY, 0);
+      tier.scale.set(tierW, tierH, tierD);
+      tier.castShadow = true;
+      bGroup.add(tier);
+
+      const crownY = tierY + tierH;
+      const crown = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+      crown.position.set(shiftX, crownY, 0);
+      crown.scale.set(tierW + 1.2, 1.45, tierD + 1.2);
+      bGroup.add(crown);
+
+      if (rng() > 0.2) {
+        const glowBand = new THREE.Mesh(sharedUnitBox, accent);
+        glowBand.position.set(shiftX, crownY - 0.55, 0);
+        glowBand.scale.set(tierW + 1.4, 0.55, tierD + 1.4);
+        bGroup.add(glowBand);
+      }
+
+      // Rooftop helipad or twin cooling towers / penthouse + spire
+      const roofY = crownY + 1.45;
+      if (w > 20 && d > 20 && h > 68 && rng() > 0.4) {
+        const heli = new THREE.Mesh(sharedHelipadPlaneGeo, mats.helipadMat);
+        heli.position.set(shiftX, roofY + 0.14, 0);
+        const padScale = Math.min(tierW, tierD) * 0.072;
+        heli.scale.set(padScale, 1, padScale);
+        bGroup.add(heli);
+      } else {
+        const pent = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+        pent.position.set(shiftX + w * 0.08, roofY, -d * 0.06);
+        pent.scale.set(w * 0.26, 3.8, d * 0.26);
+        bGroup.add(pent);
+        const tank = new THREE.Mesh(sharedRoofTankGeo, mats.metalTrimMat);
+        tank.position.set(shiftX - w * 0.14, roofY, d * 0.1);
+        bGroup.add(tank);
+      }
+
+      if (rng() > 0.45) {
+        const spireH = 12 + rng() * 16;
+        const spire = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+        spire.position.set(shiftX + tierW * 0.22, roofY, -tierD * 0.22);
+        spire.scale.set(0.55, spireH, 0.55);
+        bGroup.add(spire);
+        const beacon = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
+        beacon.position.set(shiftX + tierW * 0.22, roofY + spireH, -tierD * 0.22);
+        beacon.scale.set(0.95, 0.95, 0.95);
+        bGroup.add(beacon);
+      }
     }
   } else if (zone === 'industrial' || zone === 'logistics' || zone === 'marina') {
-    // 1. Corrugated steel hall
+    // Archetype 3: Industrial Sawtooth Factory / Logistics Warehouse
     const hall = new THREE.Mesh(sharedUnitBox, mats.industrialMat);
     hall.scale.set(w, h, d);
     hall.castShadow = true;
     hall.receiveShadow = true;
     bGroup.add(hall);
 
-    // 2. Roof deck parapet
     const roof = new THREE.Mesh(sharedUnitBox, mats.roofMat);
     roof.position.y = h;
-    roof.scale.set(w + 0.6, 0.9, d + 0.6);
+    roof.scale.set(w + 0.6, 0.8, d + 0.6);
     bGroup.add(roof);
 
-    // 3. Loading dock awning + safety accent stripe
+    // Sawtooth skylight roof ridges
+    if (zone === 'industrial' && w > 22) {
+      const bayCount = 3;
+      const bayD = (d * 0.86) / bayCount;
+      for (let i = 0; i < bayCount; i++) {
+        const tooth = new THREE.Mesh(sharedSawtoothGeo, mats.roofMat);
+        tooth.position.set(0, h + 0.8, -d * 0.43 + (i + 0.5) * bayD);
+        tooth.scale.set(bayD * 0.92, 3.2, w * 0.92);
+        bGroup.add(tooth);
+        const sky = new THREE.Mesh(sharedUnitBox, mats.tintedGlassMat);
+        sky.position.set(0, h + 1.0, -d * 0.43 + (i + 0.15) * bayD);
+        sky.scale.set(w * 0.88, 1.5, 0.25);
+        bGroup.add(sky);
+      }
+    }
+
+    // Loading dock canopy & safety accent band
     const awning = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-    awning.position.set(0, Math.min(5.2, h * 0.45), d * 0.5 + 1.3);
-    awning.scale.set(w * 0.68, 0.45, 2.6);
+    awning.position.set(0, Math.min(5.2, h * 0.45), d * 0.5 + 1.4);
+    awning.scale.set(w * 0.72, 0.48, 2.8);
     bGroup.add(awning);
 
     const stripe = new THREE.Mesh(sharedUnitBox, zone === 'marina' ? mats.neonCyanMat : mats.craneYellowMat);
-    stripe.position.set(0, h - 0.6, d * 0.5 + 0.14);
-    stripe.scale.set(w * 0.92, 0.55, 0.22);
+    stripe.position.set(0, h - 0.55, d * 0.5 + 0.16);
+    stripe.scale.set(w * 0.94, 0.55, 0.22);
     bGroup.add(stripe);
 
-    // 4. Smokestack or cylindrical roof silo
-    if (rng() > 0.45) {
+    if (rng() > 0.38) {
       const tank = new THREE.Mesh(sharedRoofTankGeo, mats.metalTrimMat);
-      tank.position.set(-w * 0.24, h + 0.9, -d * 0.2);
-      tank.scale.set(1.25, 1.35, 1.25);
+      tank.position.set(-w * 0.24, h + 0.8, -d * 0.2);
+      tank.scale.set(1.25, 1.45, 1.25);
       bGroup.add(tank);
     }
-    if (zone === 'industrial' && rng() > 0.55) {
-      const stack = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    if (zone === 'industrial' && rng() > 0.48) {
+      const stack = new THREE.Mesh(sharedCylTowerGeo, mats.concreteDarkMat);
       stack.position.set(w * 0.32, h, -d * 0.28);
-      stack.scale.set(2.2, 14 + rng() * 10, 2.2);
+      stack.scale.set(2.4, 15 + rng() * 12, 2.4);
       bGroup.add(stack);
     }
   } else if (zone === 'villa') {
+    // Archetype 4: Luxury Modern Villa Compound with Pool, Deck & Garden Wall
     const wall = mats.residentials[Math.floor(rng() * mats.residentials.length)];
-    // 1. Ground wing
+    const deck = new THREE.Mesh(sharedUnitBox, mats.sidewalkMat);
+    deck.position.y = 0.02;
+    deck.scale.set(w * 1.45, 0.35, d * 1.55);
+    deck.receiveShadow = true;
+    bGroup.add(deck);
+
+    // Turquoise swimming pool + coping border
+    const pool = new THREE.Mesh(sharedUnitBox, mats.poolWaterMat);
+    pool.position.set(-w * 0.22, 0.34, d * 0.56);
+    pool.scale.set(w * 0.58, 0.14, d * 0.34);
+    bGroup.add(pool);
+
+    // Low perimeter privacy wall
+    const wallL = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    wallL.position.set(-w * 0.72, 0.32, 0);
+    wallL.scale.set(0.42, 1.65, d * 1.52);
+    const wallR = wallL.clone();
+    wallR.position.x = w * 0.72;
+    bGroup.add(wallL, wallR);
+
+    // Main ground living wing
     const base = new THREE.Mesh(sharedUnitBox, wall);
-    base.scale.set(w, h * 0.58, d);
+    base.position.set(0, 0.3, -d * 0.12);
+    base.scale.set(w, h * 0.56, d * 0.85);
     base.castShadow = true;
     base.receiveShadow = true;
     bGroup.add(base);
 
-    // Ground patio glass strip
-    const patio = new THREE.Mesh(sharedUnitBox, mats.storefronts[0]);
-    patio.position.set(-w * 0.1, 0, d * 0.51);
-    patio.scale.set(w * 0.62, Math.min(3.1, h * 0.48), 0.2);
+    // Floor-to-ceiling tinted glass patio wall
+    const patio = new THREE.Mesh(sharedUnitBox, mats.tintedGlassMat);
+    patio.position.set(-w * 0.08, 0.32, d * 0.31);
+    patio.scale.set(w * 0.64, Math.min(3.3, h * 0.48), 0.25);
     bGroup.add(patio);
 
-    // 2. Cantilevered upper floor
+    // Cantilevered upper floor volume + timber overhang
     const upper = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
-    upper.position.set(w * 0.14, h * 0.58, 0);
-    upper.scale.set(w * 0.68, h * 0.42, d * 0.72);
+    upper.position.set(w * 0.14, 0.3 + h * 0.56, -d * 0.08);
+    upper.scale.set(w * 0.68, h * 0.44, d * 0.72);
     upper.castShadow = true;
     bGroup.add(upper);
 
-    // Terrace balcony slab + slim rail
-    const terr = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-    terr.position.set(-w * 0.14, h * 0.58, d * 0.48);
-    terr.scale.set(w * 0.55, 0.35, 2.2);
-    bGroup.add(terr);
+    const eave = new THREE.Mesh(sharedUnitBox, mats.woodDeckMat);
+    eave.position.set(w * 0.12, h + 0.3, -d * 0.04);
+    eave.scale.set(w * 0.92, 0.65, d * 0.95);
+    bGroup.add(eave);
+  } else if (zone === 'residential' && h > 13 && rng() > 0.42) {
+    // Archetype 5: L-Shaped Courtyard Apartment Complex with dual-facade 3D balconies
+    const mat = mats.residentials[Math.floor(rng() * mats.residentials.length)];
+    const wingA = new THREE.Mesh(sharedUnitBox, mat);
+    wingA.position.set(-w * 0.12, 0, -d * 0.16);
+    wingA.scale.set(w * 0.82, h, d * 0.56);
+    wingA.castShadow = true;
+    wingA.receiveShadow = true;
+    bGroup.add(wingA);
 
-    // 3. Wide modern overhanging roof slab
-    const slab = new THREE.Mesh(sharedUnitBox, mats.roofMat);
-    slab.position.set(w * 0.14, h, 0);
-    slab.scale.set(w * 0.86, 0.72, d * 0.9);
-    bGroup.add(slab);
+    const wingB = new THREE.Mesh(sharedUnitBox, mat);
+    wingB.position.set(w * 0.22, 0, d * 0.16);
+    wingB.scale.set(w * 0.48, h * 0.9, d * 0.68);
+    wingB.castShadow = true;
+    wingB.receiveShadow = true;
+    bGroup.add(wingB);
+
+    // Ground storefront/entry plinth
+    const lobby = new THREE.Mesh(sharedUnitBox, mats.storefronts[Math.floor(rng() * mats.storefronts.length)]);
+    lobby.position.set(-w * 0.12, 0, -d * 0.16);
+    lobby.scale.set(w * 0.84, 3.8, d * 0.58);
+    bGroup.add(lobby);
+
+    // Protruding balconies on both front & side facades
+    const floors = Math.min(5, Math.floor((h - 4) / 4.2));
+    for (let f = 0; f < floors; f++) {
+      const by = 4.6 + f * 4.0;
+      if (by > h - 1.8) break;
+      const b1 = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+      b1.position.set(-w * 0.18, by, d * 0.12 + 0.6);
+      b1.scale.set(w * 0.42, 0.26, 1.35);
+      bGroup.add(b1);
+      const r1 = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
+      r1.position.set(-w * 0.18, by + 0.92, d * 0.12 + 1.22);
+      r1.scale.set(w * 0.42, 0.14, 0.12);
+      bGroup.add(r1);
+
+      const b2 = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+      b2.position.set(w * 0.46 + 0.55, by, d * 0.16);
+      b2.scale.set(1.25, 0.26, d * 0.36);
+      bGroup.add(b2);
+    }
+
+    const roofA = new THREE.Mesh(sharedUnitBox, mats.roofMat);
+    roofA.position.set(-w * 0.12, h, -d * 0.16);
+    roofA.scale.set(w * 0.85, 0.85, d * 0.59);
+    bGroup.add(roofA);
+    const stair = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
+    stair.position.set(w * 0.22, h * 0.9, d * 0.16);
+    stair.scale.set(w * 0.2, 3.2, d * 0.24);
+    bGroup.add(stair);
+    const tank = new THREE.Mesh(sharedRoofTankGeo, mats.metalTrimMat);
+    tank.position.set(-w * 0.24, h + 0.85, -d * 0.2);
+    bGroup.add(tank);
+  } else if (zone === 'village') {
+    // Archetype 6a: Sloped Terracotta-Roofed Village / Hillside House
+    const wall = mats.oldtowns[Math.floor(rng() * mats.oldtowns.length)];
+    const body = new THREE.Mesh(sharedUnitBox, wall);
+    body.scale.set(w * 0.92, h * 0.72, d * 0.92);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    bGroup.add(body);
+
+    const roof = new THREE.Mesh(sharedRoofPyramidGeo, mats.terracottaRoofMat);
+    roof.position.y = h * 0.72;
+    roof.scale.set(w * 1.06, Math.max(2.6, h * 0.36), d * 1.06);
+    roof.castShadow = true;
+    bGroup.add(roof);
   } else {
-    // Commercial / Residential / Old Town / Nightlife / Mall / Dealership / Tuning / Village
+    // Archetypes 6b, 7, 8: Oldtown Brick Tenement / Ribbon Office / Multi-Sided Retail & Hotel Strip
     const list =
-      zone === 'oldtown' || zone === 'village'
+      zone === 'oldtown'
         ? mats.oldtowns
         : zone === 'residential'
           ? mats.residentials
@@ -366,38 +567,42 @@ function makeBuildingVariant(
       zone === 'nightlife' ||
       zone === 'dealership' ||
       zone === 'tuning' ||
-      rng() > 0.35;
+      rng() > 0.32;
 
-    // 1. Ground floor illuminated storefront OR concrete plinth
-    const baseH = Math.min(5.0, Math.max(3.6, h * 0.25));
-    const plinthMat = hasStorefront
-      ? mats.storefronts[Math.floor(rng() * mats.storefronts.length)]
-      : mats.concreteDarkMat;
-    const plinth = new THREE.Mesh(sharedUnitBox, plinthMat);
+    const baseH = Math.min(5.2, Math.max(3.8, h * 0.24));
+    const sfMat = mats.storefronts[Math.floor(rng() * mats.storefronts.length)];
+    const plinth = new THREE.Mesh(sharedUnitBox, hasStorefront ? sfMat : mats.concreteDarkMat);
     plinth.scale.set(w * 1.02, baseH, d * 1.02);
     plinth.receiveShadow = true;
     bGroup.add(plinth);
 
-    // 2. Main facade body
     const body = new THREE.Mesh(sharedUnitBox, mat);
     body.position.y = baseH;
-    body.scale.set(w, Math.max(2, h - baseH), d);
+    body.scale.set(w, Math.max(2.4, h - baseH), d);
     body.castShadow = true;
     body.receiveShadow = true;
     bGroup.add(body);
 
-    // 3. Projecting colorful shop awning along street frontage
-    if (hasStorefront && zone !== 'village') {
+    // Multi-sided projecting awnings along BOTH front (+Z) and rear/side street faces
+    if (hasStorefront) {
       const awningMat = mats.awningMats[Math.floor(rng() * mats.awningMats.length)];
-      const awning = new THREE.Mesh(sharedUnitBox, awningMat);
-      awning.position.set(0, baseH - 0.55, d * 0.52 + 0.95);
-      awning.rotation.x = 0.22;
-      awning.scale.set(w * 0.88, 0.28, 2.0);
-      bGroup.add(awning);
+      const frontAwning = new THREE.Mesh(sharedUnitBox, awningMat);
+      frontAwning.position.set(0, baseH - 0.55, d * 0.52 + 0.95);
+      frontAwning.rotation.x = 0.22;
+      frontAwning.scale.set(w * 0.88, 0.28, 2.0);
+      bGroup.add(frontAwning);
+
+      if (zone === 'core' || zone === 'mall' || zone === 'nightlife' || zone === 'commercial') {
+        const backAwning = new THREE.Mesh(sharedUnitBox, awningMat);
+        backAwning.position.set(0, baseH - 0.55, -d * 0.52 - 0.95);
+        backAwning.rotation.x = -0.22;
+        backAwning.scale.set(w * 0.78, 0.28, 1.85);
+        bGroup.add(backAwning);
+      }
     }
 
-    // 4. Staggered 3D protruding balconies on residential & oldtown mid-rise
-    if ((zone === 'residential' || zone === 'oldtown') && h > 10) {
+    // Staggered 3D balconies / fire-escape rails on residential & oldtown facades
+    if ((zone === 'residential' || zone === 'oldtown') && h > 9.5) {
       const floors = Math.min(4, Math.floor((h - baseH) / 4.2));
       for (let f = 0; f < floors; f++) {
         const by = baseH + 2.8 + f * 4.0;
@@ -407,7 +612,6 @@ function makeBuildingVariant(
         slab.position.set(bx, by, d * 0.5 + 0.72);
         slab.scale.set(Math.min(5.2, w * 0.36), 0.26, 1.45);
         bGroup.add(slab);
-
         const rail = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
         rail.position.set(bx, by + 0.95, d * 0.5 + 1.38);
         rail.scale.set(Math.min(5.2, w * 0.36), 0.14, 0.12);
@@ -415,14 +619,14 @@ function makeBuildingVariant(
       }
     }
 
-    // 5. Projecting vertical neon side sign & fascia band for commercial districts
+    // Neon fascia & projecting vertical blade sign on commercial/nightlife strips
     if (
       zone === 'dealership' ||
       zone === 'tuning' ||
       zone === 'nightlife' ||
       zone === 'mall' ||
       zone === 'core' ||
-      (zone === 'commercial' && rng() > 0.38)
+      (zone === 'commercial' && rng() > 0.34)
     ) {
       const accent = neonMats[Math.floor(rng() * neonMats.length)];
       const band = new THREE.Mesh(sharedUnitBox, accent);
@@ -430,30 +634,35 @@ function makeBuildingVariant(
       band.scale.set(w * 0.86, 0.52, 0.32);
       bGroup.add(band);
 
-      if (h > 9 && rng() > 0.35) {
+      if (h > 9 && rng() > 0.3) {
         const sideSign = new THREE.Mesh(sharedUnitBox, accent);
         sideSign.position.set((rng() > 0.5 ? 1 : -1) * (w * 0.5 + 0.65), baseH + 1.6, d * 0.42);
-        sideSign.scale.set(0.32, Math.min(7.5, h * 0.38), 1.45);
+        sideSign.scale.set(0.32, Math.min(8.2, h * 0.4), 1.55);
         bGroup.add(sideSign);
       }
     }
 
-    // 6. Parapet cornice
+    // Deep cornice parapet
     const parapet = new THREE.Mesh(sharedUnitBox, mats.roofMat);
     parapet.position.y = h;
-    parapet.scale.set(w + 0.55, 0.9, d + 0.55);
+    parapet.scale.set(w + 0.75, 0.95, d + 0.75);
     bGroup.add(parapet);
 
-    // 7. Rooftop HVAC / skylight box or iconic water tank
-    if (h > 14 && rng() > 0.3) {
-      if (rng() > 0.62) {
+    // Rooftop skylight, HVAC unit or water tank
+    if (h > 13 && rng() > 0.28) {
+      if (rng() > 0.58) {
         const tank = new THREE.Mesh(sharedRoofTankGeo, mats.metalTrimMat);
-        tank.position.set((rng() - 0.5) * w * 0.36, h + 0.9, (rng() - 0.5) * d * 0.36);
+        tank.position.set((rng() - 0.5) * w * 0.36, h + 0.95, (rng() - 0.5) * d * 0.36);
         bGroup.add(tank);
+      } else if (zone === 'commercial' || zone === 'mall') {
+        const skylight = new THREE.Mesh(sharedUnitBox, mats.tintedGlassMat);
+        skylight.position.set(0, h + 0.95, 0);
+        skylight.scale.set(w * 0.42, 1.35, d * 0.36);
+        bGroup.add(skylight);
       } else {
         const hvac = new THREE.Mesh(sharedUnitBox, mats.metalTrimMat);
-        hvac.position.set((rng() - 0.5) * w * 0.3, h + 0.9, (rng() - 0.5) * d * 0.3);
-        hvac.scale.set(w * 0.28, 2.1, d * 0.28);
+        hvac.position.set((rng() - 0.5) * w * 0.3, h + 0.95, (rng() - 0.5) * d * 0.3);
+        hvac.scale.set(w * 0.28, 2.2, d * 0.28);
         bGroup.add(hvac);
       }
     }
@@ -596,25 +805,35 @@ function addSpecialDistrictLandmarks(
 
   // 3. Natural Crater Lake exists in terrain.ts at (0, -3320); skip legacy downtown pond
 
-  // 4. Downtown Central Obelisk Monument at (0, -28)
+  // 4. Downtown Central Obelisk Monument Plaza at (0, -28)
   const monLx = 0 - centerX;
   const monLz = -28 - centerZ;
   if (Math.abs(monLx) < CHUNK_SIZE * 0.6 && Math.abs(monLz) < CHUNK_SIZE * 0.6) {
     const wy = groundHeightAt(0, -28);
     const mon = new THREE.Group();
     mon.position.set(monLx, wy, monLz);
+    const plazaGeo = new THREE.CylinderGeometry(24, 24.8, 0.22, 24);
+    geometries.push(plazaGeo);
+    const plazaPad = new THREE.Mesh(plazaGeo, mats.plazaStoneMat);
+    plazaPad.position.y = 0.08;
+    plazaPad.receiveShadow = true;
     const step1 = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
     step1.scale.set(16, 1.0, 16);
     const step2 = new THREE.Mesh(sharedUnitBox, mats.sidewalkMat);
     step2.position.y = 1.0;
     step2.scale.set(11, 1.2, 11);
+    const ringGeo = new THREE.RingGeometry(10.5, 11.4, 32);
+    ringGeo.rotateX(-Math.PI / 2);
+    geometries.push(ringGeo);
+    const glowRing = new THREE.Mesh(ringGeo, mats.neonAmberMat);
+    glowRing.position.y = 0.22;
     const obelisk = new THREE.Mesh(sharedUnitBox, mats.glassTowers[0]);
     obelisk.position.y = 2.2;
-    obelisk.scale.set(3.2, 26, 3.2);
+    obelisk.scale.set(3.4, 28, 3.4);
     const cap = new THREE.Mesh(sharedUnitBox, mats.billboardAccentMat);
-    cap.position.y = 28.2;
-    cap.scale.set(1.8, 3.4, 1.8);
-    mon.add(step1, step2, obelisk, cap);
+    cap.position.y = 30.2;
+    cap.scale.set(1.9, 3.6, 1.9);
+    mon.add(plazaPad, glowRing, step1, step2, obelisk, cap);
     group.add(mon);
   }
 
@@ -758,30 +977,34 @@ export function computeChunkBuildingLots(
   roads: RoadNetwork
 ): BuildingLot[] {
   const center = chunkCenter(cx, cz);
-  const district = getDistrictAt(center.x, center.z);
+  const centerDistrict = getDistrictAt(center.x, center.z);
   const rng = mulberry32(cx * 73856093 ^ cz * 19349663 ^ 918273);
   const lots: BuildingLot[] = [];
 
-  const isUrban = district.buildingDensity > 0.15;
+  const isUrban = centerDistrict.buildingDensity > 0.15;
   const lotStep =
-    district.zoneType === 'highrise' || district.zoneType === 'core'
+    centerDistrict.zoneType === 'highrise' || centerDistrict.zoneType === 'core'
       ? 48
-      : district.zoneType === 'industrial' || district.zoneType === 'logistics' || district.zoneType === 'mall'
+      : centerDistrict.zoneType === 'industrial' ||
+          centerDistrict.zoneType === 'logistics' ||
+          centerDistrict.zoneType === 'mall'
         ? 64
-        : district.zoneType === 'villa'
+        : centerDistrict.zoneType === 'villa'
           ? 58
           : 44;
 
   const half = CHUNK_SIZE * 0.5 - 22;
   for (let gx = -half; gx <= half; gx += lotStep) {
     for (let gz = -half; gz <= half; gz += lotStep) {
-      if (!isUrban && rng() > 0.08) continue;
-      if (rng() > district.buildingDensity) continue;
-
       const lx = gx + (rng() - 0.5) * 9;
       const lz = gz + (rng() - 0.5) * 9;
       const wx = center.x + lx;
       const wz = center.z + lz;
+
+      // Per-lot district lookup prevents abrupt square chunk border seams
+      const lotDist = getDistrictAt(wx, wz);
+      if (!isUrban && lotDist.buildingDensity <= 0.15 && rng() > 0.08) continue;
+      if (rng() > lotDist.buildingDensity) continue;
 
       // Skip ocean, steep peaks, and special landmark clearzones
       const wy = groundHeightAt(wx, wz);
@@ -793,30 +1016,36 @@ export function computeChunkBuildingLots(
       if (wx > -4680 && wx < -2520 && wz > -1060 && wz < 180) continue; // Twin-runway Airport clearzone
       if (Math.hypot(wx + 2650, wz - 2660) < 180) continue; // SW Harbor piers clearzone
       if (Math.hypot(wx, wz + 12) < 52) continue; // Spawn plaza + obelisk monument
-      if (isNearCivicLandmark(wx, wz, 8)) continue; // Protect civic complexes (hospital, police, fire, gas, mall, etc.)
+      if (isNearCivicLandmark(wx, wz, 8)) continue; // Protect civic complexes
 
       const bw =
-        district.zoneType === 'industrial' || district.zoneType === 'logistics'
+        lotDist.zoneType === 'industrial' || lotDist.zoneType === 'logistics'
           ? 30 + rng() * 18
-          : district.zoneType === 'mall'
+          : lotDist.zoneType === 'mall'
             ? 34 + rng() * 16
-            : district.zoneType === 'villa'
+            : lotDist.zoneType === 'villa'
               ? 14 + rng() * 8
               : 18 + rng() * 16;
       const bd =
-        district.zoneType === 'industrial' || district.zoneType === 'logistics'
+        lotDist.zoneType === 'industrial' || lotDist.zoneType === 'logistics'
           ? 24 + rng() * 14
-          : district.zoneType === 'villa'
+          : lotDist.zoneType === 'villa'
             ? 12 + rng() * 7
             : 18 + rng() * 16;
 
-      // Road clearance check so NO building ever sits on a road
-      const halfDiag = Math.hypot(bw, bd) * 0.52 + 4.2;
-      const { dist: roadDist } = roads.distanceToNearestRoad(wx, wz);
+      // Road clearance check + road-tangent alignment so avenues form planned street walls
+      const halfDiag = Math.hypot(bw, bd) * 0.52 + 4.4;
+      const { dist: roadDist, segment: nearestRoad } = roads.distanceToNearestRoad(wx, wz);
       if (roadDist < halfDiag) continue;
 
-      const bh = district.minHeight + rng() * (district.maxHeight - district.minHeight);
-      const rotY = Math.floor(rng() * 4) * (Math.PI / 2);
+      let rotY = Math.floor(rng() * 4) * (Math.PI / 2);
+      if (nearestRoad && roadDist < 85) {
+        const roadAngle = Math.atan2(nearestRoad.bx - nearestRoad.ax, nearestRoad.bz - nearestRoad.az);
+        // Align frontage facing toward the street
+        rotY = roadAngle + (rng() > 0.5 ? Math.PI * 0.5 : -Math.PI * 0.5);
+      }
+
+      const bh = lotDist.minHeight + rng() * (lotDist.maxHeight - lotDist.minHeight);
 
       lots.push({
         wx,
@@ -827,7 +1056,7 @@ export function computeChunkBuildingLots(
         d: bd,
         h: bh,
         rotY,
-        zone: district.zoneType,
+        zone: lotDist.zoneType,
         seed: rng(),
       });
     }
@@ -895,6 +1124,9 @@ export function buildChunk(
   const trashBinTransforms: Array<{ x: number; y: number; z: number }> = [];
   const atmTransforms: Array<{ x: number; y: number; z: number; rotY: number }> = [];
   const speedSignTransforms: Array<{ x: number; y: number; z: number; rotY: number; fast: boolean }> = [];
+  const hedgeTransforms: Array<{ x: number; y: number; z: number; rotY: number; scaleZ: number }> = [];
+  const barrierTransforms: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+  const cafeTableTransforms: Array<{ x: number; y: number; z: number; rotY: number; color: number }> = [];
 
   const palmZone =
     district.zoneType === 'beach' ||
@@ -1007,10 +1239,15 @@ export function buildChunk(
         }
       }
 
-      // Sidewalk shoulders on dry urban arterials & streets
+      // Sidewalk shoulders with proportional UV repeat & raised concrete curbstones on dry urban roads
       if (!isBridge && (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal')) {
-        const swWidth = s.width + 6.4;
-        const swGeo = new THREE.BoxGeometry(swWidth, 0.18, segLen - 0.8);
+        const swWidth = s.width + 6.8;
+        const swGeo = new THREE.BoxGeometry(swWidth, 0.24, segLen - 0.6);
+        const swUv = swGeo.attributes.uv as THREE.BufferAttribute;
+        const swRepeatZ = Math.max(1, segLen / 14);
+        for (let u = 0; u < swUv.count; u++) {
+          swUv.setY(u, swUv.getY(u) * swRepeatZ);
+        }
         geometries.push(swGeo);
         const swMesh = new THREE.Mesh(swGeo, mats.sidewalkMat);
         swMesh.position.set(mx - center.x, my - 0.06, mz - center.z);
@@ -1019,6 +1256,44 @@ export function buildChunk(
         swMesh.rotation.x = pitch;
         swMesh.receiveShadow = true;
         group.add(swMesh);
+
+        // Raised concrete curbstones flanking asphalt edge for crisp street definition
+        const curbPerpX = Math.cos(angle);
+        const curbPerpZ = -Math.sin(angle);
+        const curbOff = s.width * 0.5 + 0.22;
+        for (const side of [-1, 1]) {
+          const curb = new THREE.Mesh(sharedUnitBox, mats.medianMat);
+          curb.position.set(
+            mx + curbPerpX * curbOff * side - center.x,
+            my - 0.02,
+            mz + curbPerpZ * curbOff * side - center.z
+          );
+          curb.rotation.order = 'YXZ';
+          curb.rotation.y = angle;
+          curb.rotation.x = pitch;
+          curb.scale.set(0.38, 0.24, segLen - 0.6);
+          group.add(curb);
+        }
+
+        // Raised central concrete boulevard median on wide 4-lane urban/coastal arterials
+        if ((s.kind === 'arterial' || s.kind === 'coastal') && s.width >= 16 && segLen > 28 && k > 0 && k < subSteps - 1) {
+          const med = new THREE.Mesh(sharedUnitBox, mats.medianMat);
+          med.position.set(mx - center.x, my + 0.04, mz - center.z);
+          med.rotation.order = 'YXZ';
+          med.rotation.y = angle;
+          med.rotation.x = pitch;
+          med.scale.set(0.95, 0.3, segLen * 0.72);
+          group.add(med);
+          if (palmZone) {
+            hedgeTransforms.push({
+              x: mx - center.x,
+              y: my + 0.32,
+              z: mz - center.z,
+              rotY: angle,
+              scaleZ: Math.max(1, (segLen * 0.62) / 4.8),
+            });
+          }
+        }
 
         // Collect streetlamp placements along sidewalks
         const perpX = Math.cos(angle);
@@ -1132,6 +1407,49 @@ export function buildChunk(
                 rotY: angle + (propSide > 0 ? Math.PI : 0),
               });
             }
+            // Outdoor cafe parasols & tables along core/nightlife/coastal boulevards
+            if (
+              (district.zoneType === 'core' ||
+                district.zoneType === 'nightlife' ||
+                district.zoneType === 'beach' ||
+                s.kind === 'coastal') &&
+              k % 2 === 0 &&
+              rng() > 0.58
+            ) {
+              const cafeColors = [0xb91c1c, 0xf8fafc, 0x0f766e, 0xd97706];
+              cafeTableTransforms.push({
+                x: mx + perpX * (s.width * 0.5 + 2.65) * -propSide + fx * 12 - center.x,
+                y: my + 0.04,
+                z: mz + perpZ * (s.width * 0.5 + 2.65) * -propSide + fz * 12 - center.z,
+                rotY: rng() * Math.PI * 2,
+                color: cafeColors[Math.floor(rng() * cafeColors.length)],
+              });
+            }
+            // Trimmed boulevard hedge strips along villas & commercial arterials
+            if (
+              (district.zoneType === 'villa' || district.zoneType === 'residential') &&
+              rng() > 0.55
+            ) {
+              hedgeTransforms.push({
+                x: mx + perpX * (s.width * 0.5 + 2.85) * propSide - fx * 6 - center.x,
+                y: my + 0.04,
+                z: mz + perpZ * (s.width * 0.5 + 2.85) * propSide - fz * 6 - center.z,
+                rotY: angle,
+                scaleZ: 1.0,
+              });
+            }
+            // Orange jersey safety barriers in industrial/logistics zones
+            if (
+              (district.zoneType === 'industrial' || district.zoneType === 'logistics') &&
+              rng() > 0.65
+            ) {
+              barrierTransforms.push({
+                x: mx + perpX * (s.width * 0.5 + 1.05) * propSide + fx * 10 - center.x,
+                y: my + 0.04,
+                z: mz + perpZ * (s.width * 0.5 + 1.05) * propSide + fz * 10 - center.z,
+                rotY: angle,
+              });
+            }
           }
         }
 
@@ -1167,6 +1485,13 @@ export function buildChunk(
           cw.position.set(cwx, my + 0.14, cwz);
           cw.rotation.y = angle;
           group.add(cw);
+
+          // Crisp painted white stop bar right behind crosswalk
+          const stopBar = new THREE.Mesh(sharedUnitBox, mats.stopLineMat);
+          stopBar.position.set(cwx + fx * 3.1, my + 0.11, cwz + fz * 3.1);
+          stopBar.rotation.y = angle;
+          stopBar.scale.set(s.width - 1.4, 0.03, 0.65);
+          group.add(stopBar);
 
           // Corner pedestrian bollards flanking crosswalk
           for (const side of [-1, 1]) {
@@ -1206,6 +1531,16 @@ export function buildChunk(
           rail.rotation.y = angle;
           rail.rotation.x = pitch;
           group.add(rail);
+        }
+        // Central concrete highway median barrier divider
+        if (s.width >= 20) {
+          const hMed = new THREE.Mesh(sharedUnitBox, mats.medianMat);
+          hMed.position.set(mx - center.x, my + 0.04, mz - center.z);
+          hMed.rotation.order = 'YXZ';
+          hMed.rotation.y = angle;
+          hMed.rotation.x = pitch;
+          hMed.scale.set(0.68, 0.92, segLen - 0.8);
+          group.add(hMed);
         }
         if (k === 0 && rng() > 0.45) {
           const side = rng() > 0.5 ? 1 : -1;
@@ -1290,10 +1625,11 @@ export function buildChunk(
   for (let i = 0; i < buildingLots.length; i++) {
     const lot = buildingLots[i];
     const wy = groundHeightAt(lot.wx, lot.wz);
+    const lotDist = getDistrictAt(lot.wx, lot.wz);
     makeBuildingVariant(
       group,
       mats,
-      district,
+      lotDist,
       lot.lx,
       wy,
       lot.lz,
@@ -1304,8 +1640,10 @@ export function buildChunk(
       rng
     );
 
-    const hw = lot.rotY === Math.PI / 2 || lot.rotY === (Math.PI * 3) / 2 ? lot.d * 0.5 : lot.w * 0.5;
-    const hd = lot.rotY === Math.PI / 2 || lot.rotY === (Math.PI * 3) / 2 ? lot.w * 0.5 : lot.d * 0.5;
+    const cosA = Math.abs(Math.cos(lot.rotY));
+    const sinA = Math.abs(Math.sin(lot.rotY));
+    const hw = cosA * lot.w * 0.5 + sinA * lot.d * 0.5;
+    const hd = sinA * lot.w * 0.5 + cosA * lot.d * 0.5;
     colliders.push({
       minX: lot.wx - hw,
       maxX: lot.wx + hw,
@@ -1428,11 +1766,12 @@ export function buildChunk(
     }
   }
 
-  // Build InstancedMesh for streetlamps (3 parts: pole + arm + glowing luminaire)
+  // Build InstancedMesh for streetlamps (4 parts: pole + arm + glowing luminaire + warm night ground pool)
   if (lampTransforms.length > 0) {
     const poles = new THREE.InstancedMesh(sharedLampPoleGeo, mats.lampPoleMat, lampTransforms.length);
     const arms = new THREE.InstancedMesh(sharedLampArmGeo, mats.lampPoleMat, lampTransforms.length);
     const bulbs = new THREE.InstancedMesh(sharedLampBulbGeo, mats.lampBulbMat, lampTransforms.length);
+    const pools = new THREE.InstancedMesh(sharedLampPoolGeo, mats.lampPoolMat, lampTransforms.length);
     for (let i = 0; i < lampTransforms.length; i++) {
       const t = lampTransforms[i];
       _pos.set(t.x, t.y, t.z);
@@ -1443,14 +1782,17 @@ export function buildChunk(
       poles.setMatrixAt(i, _mat4);
       arms.setMatrixAt(i, _mat4);
       bulbs.setMatrixAt(i, _mat4);
+      pools.setMatrixAt(i, _mat4);
     }
     poles.instanceMatrix.needsUpdate = true;
     arms.instanceMatrix.needsUpdate = true;
     bulbs.instanceMatrix.needsUpdate = true;
+    pools.instanceMatrix.needsUpdate = true;
     poles.computeBoundingSphere();
     arms.computeBoundingSphere();
     bulbs.computeBoundingSphere();
-    group.add(poles, arms, bulbs);
+    pools.computeBoundingSphere();
+    group.add(poles, arms, bulbs, pools);
   }
 
   // Build InstancedMesh for trees (trunk + pine/broadleaf foliage)
@@ -1510,10 +1852,10 @@ export function buildChunk(
     }
   }
 
-  // Build InstancedMesh for parked cars
+  // Build InstancedMesh for parked cars (metallic bodies + dark tinted glass cabins)
   if (parkedTransforms.length > 0) {
     const bodies = new THREE.InstancedMesh(sharedParkedBodyGeo, mats.parkedCarMat, parkedTransforms.length);
-    const cabins = new THREE.InstancedMesh(sharedParkedCabinGeo, mats.concreteDarkMat, parkedTransforms.length);
+    const cabins = new THREE.InstancedMesh(sharedParkedCabinGeo, mats.tintedGlassMat, parkedTransforms.length);
     for (let i = 0; i < parkedTransforms.length; i++) {
       const t = parkedTransforms[i];
       _pos.set(t.x, t.y, t.z);
@@ -1779,6 +2121,66 @@ export function buildChunk(
     };
     buildDiscs(s50, mats.speed50Mat);
     buildDiscs(s80, mats.speed80Mat);
+  }
+
+  // Build InstancedMesh for Boulevard Median & Roadside Trimmed Hedges
+  if (hedgeTransforms.length > 0) {
+    const hedges = new THREE.InstancedMesh(sharedHedgeGeo, mats.hedgeMat, hedgeTransforms.length);
+    for (let i = 0; i < hedgeTransforms.length; i++) {
+      const t = hedgeTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, t.scaleZ);
+      _mat4.compose(_pos, _quat, _scale);
+      hedges.setMatrixAt(i, _mat4);
+    }
+    hedges.instanceMatrix.needsUpdate = true;
+    hedges.computeBoundingSphere();
+    group.add(hedges);
+  }
+
+  // Build InstancedMesh for Orange Safety Jersey Barriers
+  if (barrierTransforms.length > 0) {
+    const barriers = new THREE.InstancedMesh(sharedJerseyGeo, mats.barrierOrangeMat, barrierTransforms.length);
+    for (let i = 0; i < barrierTransforms.length; i++) {
+      const t = barrierTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      barriers.setMatrixAt(i, _mat4);
+    }
+    barriers.instanceMatrix.needsUpdate = true;
+    barriers.computeBoundingSphere();
+    group.add(barriers);
+  }
+
+  // Build InstancedMesh for Outdoor Cafe Tables + Parasol Umbrellas
+  if (cafeTableTransforms.length > 0) {
+    const tables = new THREE.InstancedMesh(sharedCafeTableGeo, mats.woodDeckMat, cafeTableTransforms.length);
+    const poles = new THREE.InstancedMesh(sharedUmbrellaPoleGeo, mats.metalTrimMat, cafeTableTransforms.length);
+    const tops = new THREE.InstancedMesh(sharedUmbrellaTopGeo, mats.umbrellaMat, cafeTableTransforms.length);
+    for (let i = 0; i < cafeTableTransforms.length; i++) {
+      const t = cafeTableTransforms[i];
+      _pos.set(t.x, t.y, t.z);
+      _euler.set(0, t.rotY, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      tables.setMatrixAt(i, _mat4);
+      poles.setMatrixAt(i, _mat4);
+      tops.setMatrixAt(i, _mat4);
+      _color.setHex(t.color);
+      tops.setColorAt(i, _color);
+    }
+    for (const m of [tables, poles, tops]) {
+      m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
+    }
+    if (tops.instanceColor) tops.instanceColor.needsUpdate = true;
+    group.add(tables, poles, tops);
   }
 
   return {

@@ -4,8 +4,8 @@ import { RoadNetwork } from './roadNetwork';
 import { desertFactorAt, groundHeightAt } from './terrain';
 import { CHUNK_GRID, WATER_LEVEL, WORLD_HALF, WORLD_SIZE, fbm2D } from './worldConfig';
 
-export const MAP_TERRAIN_SIZE = 768;
-export const MAP_BUILDINGS_SIZE = 1024;
+export const MAP_TERRAIN_SIZE = 512;
+export const MAP_BUILDINGS_SIZE = 768;
 
 export const MAP_OCEAN_DEEP = '#0a3352';
 
@@ -101,37 +101,37 @@ export class CityMapAtlas {
           const inWestTown = Math.hypot(wx + 3650, wz - 980) < 560;
           const inRace = Math.hypot((wx - 3750) * 0.9, wz + 380) < 820;
 
-          if (h < 1.95 && !inPort && !inAirport) {
+          if (inAirport) {
+            // Crisp airport infield olive grass & slate tarmac ground
+            r = 104 + grain * 14;
+            g = 114 + grain * 14;
+            b = 102 + grain * 10;
+          } else if (inPort) {
+            // Industrial dockyard concrete slab
+            r = 116 + grain * 14;
+            g = 122 + grain * 14;
+            b = 128 + grain * 12;
+          } else if (inRace) {
+            // Manicured raceway infield grass & gravel
+            r = 88 + grain * 16;
+            g = 118 + grain * 18;
+            b = 70 + grain * 12;
+          } else if (inLogistics || inMetro || inWestTown) {
+            // Cohesive urban block slate/concrete pad (prevents downtown beach sand bug!)
+            r = 96 + grain * 14;
+            g = 101 + grain * 14;
+            b = 109 + grain * 14;
+          } else if (h < 1.95) {
             // Warm golden sunlit coastal beach sand
-            r = 214 + grain * 18;
-            g = 198 + grain * 14;
-            b = 144 + grain * 12;
+            r = 212 + grain * 16;
+            g = 196 + grain * 14;
+            b = 142 + grain * 12;
           } else if (desert > 0.16) {
             // Sun-baked NE terracotta sandstone canyon & mesa ridges
             const strata = Math.sin(h * 0.36) * 14;
             r = 198 + strata + grain * 24;
             g = 146 + strata * 0.7 + grain * 20;
             b = 96 + strata * 0.4 + grain * 14;
-          } else if (inAirport) {
-            // Crisp airport infield olive grass & slate tarmac ground
-            r = 120 + grain * 12;
-            g = 132 + grain * 12;
-            b = 104 + grain * 8;
-          } else if (inPort) {
-            // Industrial dockyard concrete slab
-            r = 136 + grain * 14;
-            g = 140 + grain * 14;
-            b = 142 + grain * 12;
-          } else if (inRace) {
-            // Manicured raceway infield grass & gravel
-            r = 102 + grain * 18;
-            g = 128 + grain * 20;
-            b = 76 + grain * 12;
-          } else if (inLogistics || inMetro || inWestTown) {
-            // Cohesive sunlit urban block concrete/asphalt pad
-            r = 136 + grain * 16;
-            g = 138 + grain * 16;
-            b = 136 + grain * 16;
           } else if (h > 84) {
             // Dark rocky alpine mountain peaks
             r = 112 + grain * 26;
@@ -236,11 +236,6 @@ export class CityMapAtlas {
 
           // Cast shadow offset scaled subtly by height (skyscrapers cast deeper aerial shadows!)
           const sh = Math.min(2.6, 0.7 + lot.h * 0.012);
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.rotate(-lot.rotY);
-          ctx.fillStyle = 'rgba(18, 24, 30, 0.56)';
-          ctx.fillRect(-rw * 0.5 + sh, -rd * 0.5 + sh, rw, rd);
 
           let fill = '#a4abb3';
           if (lot.zone === 'highrise' || lot.h >= 95) fill = '#768392';
@@ -251,12 +246,27 @@ export class CityMapAtlas {
           else if (lot.zone === 'villa') fill = '#c8c4b8';
           else if (lot.zone === 'nightlife' || lot.zone === 'dealership' || lot.zone === 'tuning') fill = '#a6878e';
 
-          ctx.fillStyle = fill;
-          ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
-          // Tiny crisp sunlit roof edge highlight
-          ctx.fillStyle = 'rgba(255,255,255,0.22)';
-          ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, Math.max(0.6, rd * 0.28));
-          ctx.restore();
+          if (Math.abs(lot.rotY) < 0.02) {
+            const x0 = sx - rw * 0.5;
+            const y0 = sy - rd * 0.5;
+            ctx.fillStyle = 'rgba(18, 24, 30, 0.56)';
+            ctx.fillRect(x0 + sh, y0 + sh, rw, rd);
+            ctx.fillStyle = fill;
+            ctx.fillRect(x0, y0, rw, rd);
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.fillRect(x0, y0, rw, Math.max(0.6, rd * 0.28));
+          } else {
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate(-lot.rotY);
+            ctx.fillStyle = 'rgba(18, 24, 30, 0.56)';
+            ctx.fillRect(-rw * 0.5 + sh, -rd * 0.5 + sh, rw, rd);
+            ctx.fillStyle = fill;
+            ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, rd);
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.fillRect(-rw * 0.5, -rd * 0.5, rw, Math.max(0.6, rd * 0.28));
+            ctx.restore();
+          }
           count++;
         }
       }

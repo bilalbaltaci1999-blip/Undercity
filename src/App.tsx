@@ -1,17 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map, Settings, Camera, Volume2, VolumeX, Navigation } from 'lucide-react';
+import { Map, Settings, Camera, Volume2, VolumeX, Navigation, Smartphone, Star, ShieldCheck, Target } from 'lucide-react';
 import { UndercityEngine } from './game/engine';
-import { GRAPHICS_PROFILES, GraphicsQuality, HudSnapshot } from './game/types';
+import { HudSnapshot } from './game/types';
 import { Minimap } from './components/Minimap';
 import { FullMapModal } from './components/FullMapModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { GarageModal } from './components/GarageModal';
+import { PhoneModal } from './components/PhoneModal';
+import { ShopModal } from './components/ShopModal';
+import { InteriorModal } from './components/InteriorModal';
 import { TouchControls } from './components/TouchControls';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { CinematicIntro } from './components/CinematicIntro';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { CityMapAtlas } from './game/world/mapRenderer';
 
 const INITIAL_HUD: HudSnapshot = {
   started: false,
+  phase: 'loading',
+  loadProgress: 4,
+  loadStatus: 'Şehir hazırlanıyor...',
+  introTime: 0,
+  introDuration: 22.0,
+  audioBlocked: true,
+  skipIntroAuto: false,
   x: 0,
   y: 0,
   z: 12,
@@ -55,6 +66,37 @@ const INITIAL_HUD: HudSnapshot = {
   raceLapTime: 0,
   raceBestLap: null,
   vehicleSurface: 'Yaya',
+  cash: 1250,
+  reputation: 0,
+  health: 100,
+  maxHealth: 100,
+  wantedLevel: 0,
+  wantedHeat: 0,
+  policeChasing: false,
+  policeUnitCount: 0,
+  policeUnitPositions: [],
+  inSafeZone: false,
+  activeInterior: null,
+  activeMission: null,
+  missionsSummary: [],
+  activeEvent: null,
+  notifications: [],
+  ownedItems: [],
+  ownedProperties: [],
+  saveOk: true,
+  lastSavedAt: null,
+  masterVolume: 0.8,
+  sfxVolume: 0.85,
+  ambienceVolume: 0.65,
+  discoveredCountPct: 5,
+  completedMissionCount: 0,
+  completedEventCount: 0,
+  crimeCount: 0,
+  ledger: [],
+  worldVehicles: [],
+  radioPlaying: false,
+  radioStation: 0,
+  radioVolume: 0.45,
 };
 
 export default function App() {
@@ -62,13 +104,51 @@ export default function App() {
   const engineRef = useRef<UndercityEngine | null>(null);
   const [mapAtlas, setMapAtlas] = useState<CityMapAtlas | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const phaseRef = useRef(hud.phase);
+  phaseRef.current = hud.phase;
+  const [lowPower, setLowPower] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [garageTitle, setGarageTitle] = useState<string | null>(null);
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [phoneClosing, setPhoneClosing] = useState(false);
+  const [phoneBackSignal, setPhoneBackSignal] = useState(0);
+  const phoneOpenRef = useRef(false);
+  phoneOpenRef.current = phoneOpen;
+  const phoneCloseTimerRef = useRef<number | null>(null);
+  const otherModalOpenRef = useRef(false);
+  const [activeShopId, setActiveShopId] = useState<string | null>(null);
+  const [activePropertyId, setActivePropertyId] = useState<string | null>(null);
+  otherModalOpenRef.current = Boolean(
+    mapOpen || settingsOpen || garageTitle || activeShopId || activePropertyId || hud.activeInterior
+  );
+  const [nowClock, setNowClock] = useState(() => Date.now());
   const [touchOverride, setTouchOverride] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768;
   });
+
+  const openPhone = () => {
+    if (phoneCloseTimerRef.current !== null) {
+      window.clearTimeout(phoneCloseTimerRef.current);
+      phoneCloseTimerRef.current = null;
+    }
+    setPhoneClosing(false);
+    setPhoneOpen(true);
+  };
+
+  const closePhone = () => {
+    if (!phoneOpenRef.current) return;
+    setPhoneClosing(true);
+    if (phoneCloseTimerRef.current !== null) {
+      window.clearTimeout(phoneCloseTimerRef.current);
+    }
+    phoneCloseTimerRef.current = window.setTimeout(() => {
+      setPhoneOpen(false);
+      setPhoneClosing(false);
+      phoneCloseTimerRef.current = null;
+    }, 180);
+  };
 
   useEffect(() => {
     const el = mountRef.current;
@@ -79,28 +159,113 @@ export default function App() {
       (snap) => setHud(snap),
       (poiLabel) => {
         setGarageTitle(poiLabel);
+      },
+      (shopId) => {
+        setActiveShopId(shopId);
+      },
+      (propertyId) => {
+        setActivePropertyId(propertyId);
       }
     );
     engineRef.current = engine;
-    setMapAtlas(engine.world.getMapAtlas());
+    setLowPower(engine.isSoftwareRendering());
+
+    // Real progressive async world boot (defers heavy satellite atlas until after intro)
+    void engine.boot();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyM') {
-        setMapOpen((prev) => !prev);
-      } else if (e.code === 'Escape') {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        Boolean(target?.isContentEditable);
+
+      if (e.code === 'Escape') {
+        if (phoneOpenRef.current && !otherModalOpenRef.current) {
+          setPhoneBackSignal((n) => n + 1);
+          return;
+        }
         setMapOpen(false);
         setSettingsOpen(false);
         setGarageTitle(null);
+        closePhone();
+        setActiveShopId(null);
+        setActivePropertyId(null);
+        engine.exitInterior();
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (e.code === 'KeyM') {
+        if (phaseRef.current === 'playing' || phaseRef.current === 'menu') {
+          setMapOpen((prev) => !prev);
+        }
+      } else if (e.code === 'KeyP') {
+        if (phaseRef.current === 'playing') {
+          if (phoneOpenRef.current) {
+            closePhone();
+          } else {
+            openPhone();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKey);
 
     return () => {
       window.removeEventListener('keydown', onKey);
+      if (phoneCloseTimerRef.current !== null) {
+        window.clearTimeout(phoneCloseTimerRef.current);
+      }
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  // Trigger 3D character right-arm phone-raise animation & SFX when smartphone toggles
+  useEffect(() => {
+    engineRef.current?.setPhoneOpen(phoneOpen && hud.phase === 'playing');
+  }, [phoneOpen, hud.phase]);
+
+  // Lock driving/walking inputs cleanly whenever any modal or interior panel is open
+  useEffect(() => {
+    const anyModal = Boolean(
+      mapOpen ||
+        settingsOpen ||
+        garageTitle ||
+        phoneOpen ||
+        activeShopId ||
+        activePropertyId ||
+        hud.activeInterior
+    );
+    engineRef.current?.setModalOpen(anyModal);
+  }, [mapOpen, settingsOpen, garageTitle, phoneOpen, activeShopId, activePropertyId, hud.activeInterior]);
+
+  // Lightweight toast expiry tick (only active during gameplay when notifications exist)
+  useEffect(() => {
+    if (hud.phase !== 'playing' || hud.notifications.length === 0) return;
+    const t = window.setInterval(() => setNowClock(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [hud.phase, hud.notifications.length]);
+
+  // Lazily bake satellite map atlas when user opens the map or during quiet menu/play idle time
+  useEffect(() => {
+    if (mapAtlas) return;
+    if (hud.phase === 'loading' || hud.phase === 'intro') return;
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (mapOpen) {
+      setMapAtlas(engine.world.getMapAtlas());
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (engineRef.current === engine && !engine.world.hasMapAtlas()) {
+        setMapAtlas(engine.world.getMapAtlas());
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [hud.phase, mapOpen, mapAtlas]);
 
   const formatClock = (h: number) => {
     const hrs = Math.floor(h) % 24;
@@ -108,79 +273,46 @@ export default function App() {
     return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
   };
 
-  const weatherLabel = hud.weather === 'clear' ? 'Açık' : hud.weather === 'cloudy' ? 'Bulutlu' : 'Yağmur';
+  const weatherLabel =
+    hud.weather === 'clear'
+      ? 'Açık'
+      : hud.weather === 'cloudy'
+        ? 'Bulutlu'
+        : hud.weather === 'rain'
+          ? 'Yağmur'
+          : hud.weather === 'fog'
+            ? 'Sis'
+            : 'Fırtına';
+
+  const unreadNotifs = hud.notifications.filter((n) => !n.read).length;
+  const liveToasts = hud.notifications
+    .filter((n) => nowClock - n.createdAt < 4500)
+    .slice(0, 3);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0a0b0e]">
       {/* Dedicated isolated WebGL Canvas container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Full-Viewport Launch Screen over Live Orbiting 3D Skyline */}
-      {!hud.started && (
-        <div className="fixed inset-0 z-30 flex flex-col justify-between p-6 sm:p-10 bg-gradient-to-t from-[#0a0b0e]/95 via-[#0a0b0e]/35 to-[#0a0b0e]/60">
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-zinc-300 font-mono-num tracking-wider">
-              12 × 12 km · 21 Bölge · Açık Dünya
-            </div>
-            <div className="text-xs text-zinc-400 font-mono-num">
-              {hud.activeChunks} aktif hücre
-            </div>
-          </div>
-
-          <div className="max-w-xl">
-            <h1 className="font-display text-5xl sm:text-7xl font-bold tracking-[0.06em] text-white leading-none">
-              UNDERCITY
-            </h1>
-            <p className="text-sm sm:text-base text-zinc-300 mt-3 max-w-md leading-relaxed">
-              Kesintisiz açık dünya metropolü. Şehir merkezinden dağ yollarına, havalimanına ve sahile kadar araç veya motosikletle keşfet.
-            </p>
-
-            {/* Real Graphics Quality Selection right on Launch */}
-            <div className="mt-6 flex flex-wrap items-center gap-2">
-              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
-                <button
-                  key={q}
-                  onClick={() => engineRef.current?.setQuality(q)}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded border transition-colors cursor-pointer ${
-                    hud.quality === q
-                      ? 'bg-white/15 border-white/50 text-white'
-                      : 'bg-black/45 border-white/15 text-zinc-300 hover:bg-white/10'
-                  }`}
-                >
-                  {GRAPHICS_PROFILES[q].label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <button
-                onClick={() => engineRef.current?.startGame()}
-                className="px-8 py-3.5 bg-red-600 hover:bg-red-700 text-white font-display font-semibold text-base tracking-wide rounded transition-colors cursor-pointer"
-              >
-                Oyuna Başla
-              </button>
-              <button
-                onClick={() => {
-                  engineRef.current?.startGame();
-                  setMapOpen(true);
-                }}
-                className="px-5 py-3.5 bg-black/60 hover:bg-black/80 border border-white/20 text-zinc-100 font-medium text-sm rounded transition-colors cursor-pointer"
-              >
-                Haritayı İncele
-              </button>
-              <PWAInstallButton variant="launch" />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
-            <span>WASD hareket / sürüş · E araca bin · C kamera · M harita · H korna</span>
-            <span>Mobil: Sol joystick · Sağ kamera · Dokunmatik gaz / fren</span>
-          </div>
-        </div>
+      {/* Premium Cinematic Loading, Intro Sequence & Live Main Menu */}
+      {hud.phase !== 'playing' && (
+        <CinematicIntro
+          hud={hud}
+          lowPower={lowPower}
+          onRegisterIntroTick={(cb) => engineRef.current?.setIntroTickListener(cb)}
+          onStartGame={() => engineRef.current?.startGame()}
+          onOpenGarage={() => setGarageTitle('Merkez Garajı')}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onSkipIntro={() => engineRef.current?.skipIntro()}
+          onReplayIntro={() => engineRef.current?.replayIntro()}
+          onSetQuality={(q) => engineRef.current?.setQuality(q)}
+          onHover={() => engineRef.current?.playUiHover()}
+          onClickSound={(confirm) => engineRef.current?.playUiClick(confirm)}
+        />
       )}
 
       {/* Active Gameplay Minimal HUD (Zero center viewport occlusion) */}
-      {hud.started && (
+      {hud.started && hud.phase === 'playing' && (
         <>
           {/* Top-Left: Real Minimap + District & Clock */}
           <div className="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-1.5 sm:gap-2 pointer-events-auto">
@@ -219,42 +351,138 @@ export default function App() {
                 )}
               </div>
             )}
+
+            {hud.activeMission && (
+              <button
+                onClick={() => setPhoneOpen(true)}
+                className="hud-panel px-2.5 py-1.5 rounded max-w-[216px] text-left border-l-2 border-l-amber-400 hover:bg-white/5 cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-amber-300">
+                  <span className="flex items-center gap-1">
+                    <Target className="w-3 h-3" />
+                    {hud.activeMission.stepIndex + 1}/{hud.activeMission.stepCount}
+                  </span>
+                  <span className="font-mono-num">
+                    {hud.activeMission.timeLeftSec !== null
+                      ? `${hud.activeMission.timeLeftSec}s · `
+                      : ''}
+                    {hud.activeMission.distanceM >= 1000
+                      ? `${(hud.activeMission.distanceM / 1000).toFixed(1)} km`
+                      : `${hud.activeMission.distanceM} m`}
+                  </span>
+                </div>
+                <div className="text-[11px] font-medium text-white truncate mt-0.5">
+                  {hud.activeMission.stepLabel}
+                </div>
+              </button>
+            )}
           </div>
 
-          {/* Top-Right: Compact Functional Actions */}
-          <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex items-center gap-1.5">
-            <button
-              onClick={() => engineRef.current?.cycleCamera()}
-              title="Kamera Modu (C)"
-              className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
-              aria-label="Kamera Modu"
-            >
-              <Camera className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => engineRef.current?.toggleMute()}
-              title="Ses Aç / Kapat"
-              className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
-              aria-label="Ses"
-            >
-              {hud.muted ? <VolumeX className="w-4 h-4 text-zinc-500" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={() => setMapOpen(true)}
-              title="Harita ve GPS (M)"
-              className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
-              aria-label="Harita"
-            >
-              <Map className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setSettingsOpen(true)}
-              title="Ayarlar"
-              className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
-              aria-label="Ayarlar"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
+          {/* Top-Right: Compact Functional Actions + Cash / Health / Wanted Stars */}
+          <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => (phoneOpen ? closePhone() : openPhone())}
+                title="Akıllı Telefon (P)"
+                className="relative w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                aria-label="Telefon"
+              >
+                <Smartphone className="w-4 h-4" />
+                {unreadNotifs > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500" />
+                )}
+              </button>
+              <button
+                onClick={() => engineRef.current?.cycleCamera()}
+                title="Kamera Modu (C)"
+                className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                aria-label="Kamera Modu"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => engineRef.current?.toggleMute()}
+                title="Ses Aç / Kapat"
+                className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                aria-label="Ses"
+              >
+                {hud.muted ? <VolumeX className="w-4 h-4 text-zinc-500" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={() => setMapOpen(true)}
+                title="Harita ve GPS (M)"
+                className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                aria-label="Harita"
+              >
+                <Map className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setSettingsOpen(true)}
+                title="Ayarlar"
+                className="w-10 h-10 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                aria-label="Ayarlar"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="hud-panel px-2.5 py-1.5 rounded flex items-center gap-2.5">
+              <div className="text-xs font-mono-num font-bold text-emerald-400 leading-none">
+                ${hud.cash.toLocaleString('tr-TR')}
+              </div>
+              <div className="w-14 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    hud.health < 35 ? 'bg-red-500' : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, (hud.health / hud.maxHealth) * 100))}%` }}
+                />
+              </div>
+              {hud.inSafeZone && (
+                <ShieldCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              )}
+            </div>
+
+            {hud.wantedLevel > 0 && (
+              <div className="hud-panel px-2.5 py-1 rounded flex items-center gap-1 border border-red-500/45">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Star
+                    key={star}
+                    className={`w-3.5 h-3.5 ${
+                      star <= hud.wantedLevel
+                        ? hud.policeChasing
+                          ? 'text-red-500 fill-red-500 animate-pulse'
+                          : 'text-amber-400 fill-amber-400'
+                        : 'text-zinc-700'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+
+            {liveToasts.length > 0 && (
+              <div className="flex flex-col items-end gap-1.5 mt-1 pointer-events-none max-w-[230px] sm:max-w-[260px]">
+                {liveToasts.map((n) => {
+                  const accent =
+                    n.tone === 'success'
+                      ? 'border-r-emerald-500'
+                      : n.tone === 'warning'
+                        ? 'border-r-amber-500'
+                        : n.tone === 'danger'
+                          ? 'border-r-red-500'
+                          : 'border-r-sky-500';
+                  return (
+                    <div
+                      key={n.id}
+                      className={`hud-panel px-3 py-2 rounded border-r-2 ${accent} text-right`}
+                    >
+                      <div className="text-[11px] font-semibold text-white">{n.title}</div>
+                      <div className="text-[10px] text-zinc-300 mt-0.5 leading-snug">{n.message}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Contextual Interaction Prompt (Bottom Center) */}
@@ -324,13 +552,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Subtle Desktop Compact Controls Footer Hint (On-foot, no prompt) */}
-          {!hud.inVehicle && !hud.prompt && !touchOverride && (
-            <div className="fixed bottom-4 right-5 z-20 text-[11px] text-zinc-400 hud-panel px-3 py-1 rounded font-mono-num">
-              WASD · Shift · Boşluk · E Bin · M Harita
-            </div>
-          )}
-
           {/* Mobile / Tablet Touch Controls */}
           {touchOverride && (
             <TouchControls
@@ -351,7 +572,12 @@ export default function App() {
           onClose={() => setMapOpen(false)}
           onSetGps={(x, z, label) => engineRef.current?.setGpsDestination(x, z, label)}
           onClearGps={() => engineRef.current?.clearGps()}
-          onTeleport={(x, z) => engineRef.current?.teleportTo(x, z)}
+          onTeleport={(x, z) => {
+            if (hud.phase === 'menu') {
+              engineRef.current?.startGame();
+            }
+            engineRef.current?.teleportTo(x, z);
+          }}
         />
       )}
 
@@ -368,7 +594,12 @@ export default function App() {
           onSetTimeOfDay={(h) => engineRef.current?.setTimeOfDay(h)}
           onSetAutoTime={(en) => engineRef.current?.setAutoTime(en)}
           onToggleMute={() => engineRef.current?.toggleMute()}
+          onSetVolumes={(m, s, a) => engineRef.current?.setVolumes(m, s, a)}
+          onManualSave={() => engineRef.current?.manualSave()}
           onTrimCache={() => engineRef.current?.trimMemoryCache()}
+          onSetSkipIntroAuto={(skip) => engineRef.current?.setSkipIntroAuto(skip)}
+          onReplayIntro={() => engineRef.current?.replayIntro()}
+          onExitToMenu={() => engineRef.current?.exitToMenu()}
         />
       )}
 
@@ -378,7 +609,69 @@ export default function App() {
           title={garageTitle}
           currentKind={hud.vehicleKind}
           onClose={() => setGarageTitle(null)}
-          onApply={(kind, hex) => engineRef.current?.spawnOrCustomizeVehicle(kind, hex)}
+          onApply={(kind, hex) => {
+            if (hud.phase === 'menu') {
+              engineRef.current?.startGame();
+            }
+            engineRef.current?.spawnOrCustomizeVehicle(kind, hex);
+          }}
+        />
+      )}
+
+      {/* In-Game UC-OS Mobile Smartphone UI */}
+      {phoneOpen && hud.phase === 'playing' && (
+        <PhoneModal
+          hud={hud}
+          roads={engineRef.current?.world.roads ?? null}
+          closing={phoneClosing}
+          backSignal={phoneBackSignal}
+          onClose={closePhone}
+          onStartMission={(id) => {
+            engineRef.current?.startMission(id);
+            closePhone();
+          }}
+          onCancelMission={() => engineRef.current?.cancelMission()}
+          onSetGps={(x, z, label) => engineRef.current?.setGpsDestination(x, z, label)}
+          onClearGps={() => engineRef.current?.clearGps()}
+          onOpenMap={() => setMapOpen(true)}
+          onOpenGarage={(label) => setGarageTitle(label)}
+          onMarkAlertsRead={() => engineRef.current?.markAllNotificationsRead()}
+          onManualSave={() => engineRef.current?.manualSave()}
+          onSetWeather={(w) => engineRef.current?.setWeather(w)}
+          onToggleMute={() => engineRef.current?.toggleMute()}
+          onSetRadio={(playing, station, vol) => engineRef.current?.setRadioState(playing, station, vol)}
+          onCapturePhoto={() => engineRef.current?.capturePhotoDataUrl() ?? null}
+          onPlayRing={(style) => engineRef.current?.playPhoneRing(style)}
+          onPlayMessagePing={() => engineRef.current?.playMessagePing()}
+        />
+      )}
+
+      {/* Interactive Shop Modal */}
+      {activeShopId && (
+        <ShopModal
+          shopId={activeShopId}
+          hud={hud}
+          onClose={() => setActiveShopId(null)}
+          onBuyItem={(itemId) =>
+            engineRef.current?.buyShopItem(itemId) ?? { ok: false, message: 'Oyun hazır değil.' }
+          }
+        />
+      )}
+
+      {/* Ownable Safe-Zone Property & Interior Overlay */}
+      {(activePropertyId || hud.activeInterior) && (
+        <InteriorModal
+          hud={hud}
+          propertyId={hud.activeInterior?.propertyId ?? activePropertyId!}
+          onClose={() => setActivePropertyId(null)}
+          onBuyProperty={(id) =>
+            engineRef.current?.buyProperty(id) ?? { ok: false, message: 'Oyun hazır değil.' }
+          }
+          onEnterProperty={(id) => engineRef.current?.enterProperty(id)}
+          onRest={() => engineRef.current?.restInInterior()}
+          onSave={() => engineRef.current?.manualSave()}
+          onOpenGarage={(label) => setGarageTitle(label)}
+          onExitInterior={() => engineRef.current?.exitInterior()}
         />
       )}
 

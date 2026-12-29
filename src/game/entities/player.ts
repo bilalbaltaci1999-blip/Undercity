@@ -33,6 +33,9 @@ export class PlayerController {
   private readonly rightArmPivot = new THREE.Group();
   private readonly leftLegPivot = new THREE.Group();
   private readonly rightLegPivot = new THREE.Group();
+  private phoneActive = false;
+  private phoneMesh: THREE.Group | null = null;
+  private phoneBlend = 0;
 
   constructor(contactShadowTex: THREE.Texture) {
     this.buildCharacterModel(contactShadowTex);
@@ -219,6 +222,23 @@ export class PlayerController {
 
     this.rightArmPivot.position.set(0.265, 0.52, 0);
     makeArm(this.rightArmPivot, false);
+    // Compact handheld smartphone prop (hidden until phoneActive is true)
+    const phoneGrp = new THREE.Group();
+    const phoneBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.165, 0.016),
+      new THREE.MeshStandardMaterial({ color: 0x0b0d12, roughness: 0.25, metalness: 0.75 })
+    );
+    const phoneScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.072, 0.142),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e })
+    );
+    phoneScreen.position.z = 0.009;
+    phoneGrp.add(phoneBody, phoneScreen);
+    phoneGrp.position.set(0, -0.585, 0.085);
+    phoneGrp.rotation.set(-0.35, Math.PI, 0);
+    phoneGrp.visible = false;
+    this.phoneMesh = phoneGrp;
+    this.rightArmPivot.add(phoneGrp);
     this.bodyPivot.add(this.rightArmPivot);
 
     // Helper for sculpted tapered leg + two-tone sneaker with crisp white sole
@@ -278,6 +298,13 @@ export class PlayerController {
   public setVisible(v: boolean): void {
     this.visible = v;
     this.group.visible = v;
+  }
+
+  public setPhoneActive(active: boolean): void {
+    this.phoneActive = active;
+    if (this.phoneMesh) {
+      this.phoneMesh.visible = active;
+    }
   }
 
   public update(
@@ -402,6 +429,28 @@ export class PlayerController {
       this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.04 * Math.sin(this.animTime), 10, dt);
       this.bodyPivot.position.y = 0.94 + Math.sin(this.animTime) * 0.015 - this.landSquash * 0.14;
       this.bodyPivot.rotation.x = THREE.MathUtils.damp(this.bodyPivot.rotation.x, 0, 10, dt);
+    }
+
+    // Smooth right-arm phone-raise animation when smartphone is open on foot
+    this.phoneBlend = THREE.MathUtils.damp(this.phoneBlend, this.phoneActive ? 1 : 0, 12, dt);
+    if (this.phoneBlend > 0.005) {
+      const targetArmX = -1.32;
+      const targetArmZ = -0.34;
+      const targetHeadX = 0.22;
+      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(
+        this.rightArmPivot.rotation.x,
+        targetArmX,
+        this.phoneBlend
+      );
+      this.rightArmPivot.rotation.z = THREE.MathUtils.lerp(
+        0,
+        targetArmZ,
+        this.phoneBlend
+      );
+      this.headGroup.rotation.x = THREE.MathUtils.lerp(0, targetHeadX, this.phoneBlend);
+    } else {
+      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0, 12, dt);
+      this.headGroup.rotation.x = THREE.MathUtils.damp(this.headGroup.rotation.x, 0, 10, dt);
     }
   }
 
