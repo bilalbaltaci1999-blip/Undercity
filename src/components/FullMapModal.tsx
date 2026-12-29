@@ -7,9 +7,8 @@ import {
   Plus,
   Crosshair,
   Search,
-  MapPin,
   Layers,
-  Car,
+  Maximize2,
 } from 'lucide-react';
 import { DistrictDef, HudSnapshot, InteractablePOI } from '../game/types';
 import { DISTRICTS, INTERACTABLE_POIS, getDistrictAt } from '../game/world/districts';
@@ -73,9 +72,9 @@ export function FullMapModal({
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'districts' | 'pois'>('districts');
   const [showBuildings, setShowBuildings] = useState(true);
-  const [showZones, setShowZones] = useState(true);
+  const [showZones, setShowZones] = useState(false);
   const [showPois, setShowPois] = useState(true);
-  const [showGrid, setShowGrid] = useState(true);
+  const [showGrid, setShowGrid] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
 
   const dragRef = useRef<{
@@ -217,26 +216,25 @@ export function FullMapModal({
       );
     }
 
-    // 4. Optional District Zone tint rings
-    if (showZones) {
-      for (const d of DISTRICTS) {
-        const sx = toScreenX(d.x);
-        const sy = toScreenY(d.z);
-        const r = Math.max(12, d.radius * scale);
-        const isSel = selected.kind === 'district' && selected.item.id === d.id;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fillStyle = isSel ? 'rgba(220,38,38,0.18)' : 'rgba(255,255,255,0.025)';
-        ctx.fill();
-        ctx.lineWidth = isSel ? 1.8 : 0.85;
-        ctx.strokeStyle = isSel ? '#ef4444' : 'rgba(255,255,255,0.12)';
-        ctx.stroke();
-      }
+    // 4. Optional District Zone rings (only selected district ring shown by default for a calm map)
+    for (const d of DISTRICTS) {
+      const isSel = selected.kind === 'district' && selected.item.id === d.id;
+      if (!showZones && !isSel) continue;
+      const sx = toScreenX(d.x);
+      const sy = toScreenY(d.z);
+      const r = Math.max(12, d.radius * scale);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = isSel ? 'rgba(220,38,38,0.12)' : 'rgba(255,255,255,0.02)';
+      ctx.fill();
+      ctx.lineWidth = isSel ? 1.5 : 0.75;
+      ctx.strokeStyle = isSel ? 'rgba(239,68,68,0.8)' : 'rgba(255,255,255,0.1)';
+      ctx.stroke();
     }
 
-    // 5. Real world boundary border (12 × 12 km)
-    ctx.strokeStyle = 'rgba(220,38,38,0.45)';
-    ctx.lineWidth = 1.6;
+    // 5. Subtle world boundary border (12 × 12 km)
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1;
     ctx.strokeRect(mapLeft, mapTop, mapPx, mapPx);
 
     // 6. Double-pass cased road network (culled to viewport for buttery panning)
@@ -326,18 +324,21 @@ export function FullMapModal({
       ctx.stroke();
     }
 
-    // 10. Interactable POIs & Drivable Vehicles
+    // 10. Interactable POIs (clean dots when zoomed out, crisp letter badges when zoomed in)
     if (showPois) {
-      for (const v of hud.nearbyVehicles) {
-        const vx = toScreenX(v.x);
-        const vy = toScreenY(v.z);
-        ctx.fillStyle = '#0c0f14';
-        ctx.fillRect(vx - 3.5, vy - 3.5, 7, 7);
-        ctx.fillStyle = v.kind === 'moto' ? '#f59e0b' : '#f3f4f6';
-        ctx.fillRect(vx - 2.3, vy - 2.3, 4.6, 4.6);
+      if (zoom >= 2.0) {
+        for (const v of hud.nearbyVehicles) {
+          const vx = toScreenX(v.x);
+          const vy = toScreenY(v.z);
+          ctx.fillStyle = '#0c0f14';
+          ctx.fillRect(vx - 3, vy - 3, 6, 6);
+          ctx.fillStyle = v.kind === 'moto' ? '#f59e0b' : '#f3f4f6';
+          ctx.fillRect(vx - 1.9, vy - 1.9, 3.8, 3.8);
+        }
       }
 
-      ctx.font = '700 9px "JetBrains Mono", monospace';
+      const detailedPois = zoom >= 1.85;
+      ctx.font = '700 8.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const poi of INTERACTABLE_POIS) {
@@ -345,55 +346,95 @@ export function FullMapModal({
         const sy = toScreenY(poi.z);
         const meta = POI_META[poi.kind];
         const isSel = selected.kind === 'poi' && selected.item.id === poi.id;
-        const r = isSel ? 9.5 : 7.5;
-        ctx.fillStyle = '#0b0e14';
-        ctx.beginPath();
-        ctx.arc(sx, sy, r + 1.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = isSel ? '#ef4444' : meta.color;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#0b0e14';
-        ctx.fillText(meta.short, sx, sy + 0.5);
+        if (detailedPois || isSel) {
+          const r = isSel ? 8.5 : 6.8;
+          ctx.fillStyle = '#0b0e14';
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 1.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = isSel ? '#ef4444' : meta.color;
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0b0e14';
+          ctx.fillText(meta.short, sx, sy + 0.4);
+        } else {
+          ctx.fillStyle = '#0b0e14';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = meta.color;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
-    // 11. District Labels
-    ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+    // 11. Smart collision-free District Labels (zero overlapping text!)
+    const MAJOR_IDS = new Set([
+      'downtown',
+      'airport',
+      'marina',
+      'mountains',
+      'raceway',
+      'villages',
+      'forest',
+      'beach',
+    ]);
+    const orderedDistricts = [...DISTRICTS].sort((a, b) => {
+      const aSel = selected.kind === 'district' && selected.item.id === a.id ? 2 : 0;
+      const bSel = selected.kind === 'district' && selected.item.id === b.id ? 2 : 0;
+      const aMaj = MAJOR_IDS.has(a.id) ? 1 : 0;
+      const bMaj = MAJOR_IDS.has(b.id) ? 1 : 0;
+      return bSel + bMaj - (aSel + aMaj);
+    });
+
+    const placedBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+    ctx.font = '600 10.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    for (const d of DISTRICTS) {
+    ctx.textBaseline = 'middle';
+
+    for (const d of orderedDistricts) {
       const sx = toScreenX(d.x);
       const sy = toScreenY(d.z);
-      if (sx < -60 || sx > w + 60 || sy < -30 || sy > h + 30) continue;
+      if (sx < -40 || sx > w + 40 || sy < -20 || sy > h + 20) continue;
       const isSel = selected.kind === 'district' && selected.item.id === d.id;
-      const discovered = hud.discoveredIds.includes(d.id);
+      const isMajor = MAJOR_IDS.has(d.id);
+      if (!isSel && !isMajor && zoom < 1.65) continue;
 
-      const showLabel =
-        isSel ||
-        zoom >= 1.45 ||
-        d.id === 'downtown' ||
-        d.id === 'airport' ||
-        d.id === 'marina' ||
-        d.id === 'mountains' ||
-        d.id === 'raceway' ||
-        d.id === 'villages';
+      const label =
+        isSel || zoom >= 2.3
+          ? d.name
+          : d.name.length > 18
+            ? d.name.split(' ')[0] === 'Büyük'
+              ? d.name.split(' ').slice(0, 2).join(' ')
+              : d.name.split(' ')[0]
+            : d.name;
 
-      if (showLabel) {
-        const shortName = d.name.length > 20 && zoom < 2.1 ? d.name.split(' ').slice(0, 2).join(' ') : d.name;
-        ctx.fillStyle = 'rgba(0,0,0,0.82)';
-        ctx.fillText(shortName, sx + 1, sy - 6);
-        ctx.fillStyle = isSel ? '#ffffff' : discovered ? '#e5e7eb' : '#9ca3af';
-        ctx.fillText(shortName, sx, sy - 7);
-      }
+      const tw = ctx.measureText(label).width;
+      const box = {
+        x0: sx - tw * 0.5 - 6,
+        y0: sy - 10,
+        x1: sx + tw * 0.5 + 6,
+        y1: sy + 8,
+      };
 
-      if (!showZones) {
-        ctx.fillStyle = isSel ? '#ef4444' : discovered ? '#e5e7eb' : '#6b7280';
-        ctx.beginPath();
-        ctx.arc(sx, sy, isSel ? 4 : 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const collides =
+        !isSel &&
+        placedBoxes.some(
+          (b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1)
+        );
+      if (collides) continue;
+      placedBoxes.push(box);
+
+      ctx.fillStyle = 'rgba(9,14,20,0.72)';
+      ctx.beginPath();
+      ctx.roundRect(box.x0 + 2, box.y0 + 1, box.x1 - box.x0 - 4, box.y1 - box.y0 - 2, 3);
+      ctx.fill();
+
+      ctx.fillStyle = isSel ? '#ffffff' : isMajor ? '#e5e7eb' : '#cbd5e1';
+      ctx.fillText(label, sx, sy - 0.5);
     }
 
     // 12. Player live marker & heading wedge
@@ -534,23 +575,21 @@ export function FullMapModal({
       <div className="hud-panel-solid w-full max-w-6xl h-[92vh] rounded-md flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 shrink-0">
-          <div className="min-w-0">
-            <h2 className="font-display text-base sm:text-lg font-semibold tracking-wide text-white truncate">
-              UNDERCITY Gerçek Şehir Haritası ve GPS
+          <div className="flex items-baseline gap-3 min-w-0">
+            <h2 className="font-display text-base font-semibold tracking-wide text-white shrink-0">
+              Harita
             </h2>
-            <p className="text-[11px] text-zinc-400 font-mono-num truncate">
-              12 × 12 km · {hud.totalRoadKm.toFixed(1)} km yol
-              {atlas ? ` · ${atlas.totalBuildings} bina` : ''} · {hud.discoveredCount}/
-              {hud.totalDistricts} bölge
-            </p>
+            <span className="text-[11px] text-zinc-400 font-mono-num truncate">
+              12 × 12 km · {hud.discoveredCount}/{hud.totalDistricts} keşfedildi
+            </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {hud.gpsTargetName && (
               <button
                 onClick={onClearGps}
-                className="px-2.5 py-1.5 text-xs font-medium text-zinc-200 border border-white/15 rounded hover:bg-white/10 cursor-pointer"
+                className="px-2.5 py-1 text-xs font-medium text-red-400 border border-red-500/30 rounded hover:bg-red-600/15 cursor-pointer"
               >
-                Rotayı Temizle
+                Rotayı Sil
               </button>
             )}
             <button
@@ -680,11 +719,11 @@ export function FullMapModal({
               className="w-full h-full block cursor-grab active:cursor-grabbing"
             />
 
-            {/* Top-left Active GPS Banner inside Map */}
+            {/* Top-left Active GPS Pill (only when a route is active) */}
             {hud.gpsTargetName && hud.gpsDistanceM !== null && (
-              <div className="absolute top-3 left-3 hud-panel px-3 py-1.5 rounded flex items-center gap-2 text-xs">
-                <Navigation className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                <span className="text-white font-medium truncate max-w-[160px] sm:max-w-[240px]">
+              <div className="absolute top-3 left-3 hud-panel px-2.5 py-1 rounded flex items-center gap-2 text-[11px]">
+                <Navigation className="w-3 h-3 text-red-500 shrink-0" />
+                <span className="text-white font-medium truncate max-w-[140px] sm:max-w-[200px]">
                   {hud.gpsTargetName}
                 </span>
                 <span className="font-mono-num text-red-400">
@@ -692,25 +731,21 @@ export function FullMapModal({
                     ? `${(hud.gpsDistanceM / 1000).toFixed(1)} km`
                     : `${hud.gpsDistanceM} m`}
                 </span>
-                {hud.gpsEtaSec !== null && (
-                  <span className="font-mono-num text-zinc-400">
-                    ~{hud.gpsEtaSec >= 60 ? `${Math.ceil(hud.gpsEtaSec / 60)} dk` : `${hud.gpsEtaSec} sn`}
-                  </span>
-                )}
               </div>
             )}
 
-            {/* Top-right Layers Toggle */}
+            {/* Top-right compact Layers Button */}
             <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5">
               <button
                 onClick={() => setLayersOpen((o) => !o)}
-                className="hud-panel px-2.5 py-1.5 rounded flex items-center gap-1.5 text-xs text-zinc-200 hover:bg-white/10 cursor-pointer"
+                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer"
+                title="Katmanlar"
+                aria-label="Katmanlar"
               >
-                <Layers className="w-3.5 h-3.5 text-red-400" />
-                Katmanlar
+                <Layers className="w-4 h-4" />
               </button>
               {layersOpen && (
-                <div className="hud-panel-solid border border-white/15 rounded p-2.5 flex flex-col gap-2 text-xs min-w-[144px]">
+                <div className="hud-panel-solid border border-white/15 rounded p-2.5 flex flex-col gap-2 text-xs min-w-[132px]">
                   <label className="flex items-center justify-between gap-2 cursor-pointer text-zinc-200">
                     <span>Binalar</span>
                     <input
@@ -721,7 +756,7 @@ export function FullMapModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 cursor-pointer text-zinc-200">
-                    <span>Bölgeler</span>
+                    <span>Sınırlar</span>
                     <input
                       type="checkbox"
                       checked={showZones}
@@ -730,7 +765,7 @@ export function FullMapModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 cursor-pointer text-zinc-200">
-                    <span>Noktalar / Araçlar</span>
+                    <span>Noktalar</span>
                     <input
                       type="checkbox"
                       checked={showPois}
@@ -739,7 +774,7 @@ export function FullMapModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 cursor-pointer text-zinc-200">
-                    <span>1 km Izgara</span>
+                    <span>Izgara</span>
                     <input
                       type="checkbox"
                       checked={showGrid}
@@ -751,44 +786,39 @@ export function FullMapModal({
               )}
             </div>
 
-            {/* Bottom-left Scale Bar & Cursor Coordinates */}
-            <div className="absolute bottom-3 left-3 flex flex-col gap-1 pointer-events-none">
-              <div className="hud-panel px-2.5 py-1.5 rounded flex items-center gap-2.5">
-                <div className="flex flex-col items-start">
-                  <div
-                    style={{ width: `${scaleBarInfo.px}px` }}
-                    className="h-1.5 border-b-2 border-l-2 border-r-2 border-white/80"
-                  />
-                  <span className="text-[10px] font-mono-num text-zinc-200 mt-0.5">
-                    {scaleBarInfo.label}
-                  </span>
-                </div>
-                {cursorWorld && (
-                  <span className="text-[10px] font-mono-num text-zinc-400 hidden sm:inline">
-                    X:{cursorWorld.x} Z:{cursorWorld.z}
-                  </span>
-                )}
+            {/* Bottom-left minimal scale bar */}
+            <div className="absolute bottom-3 left-3 pointer-events-none flex items-center gap-2.5 hud-panel px-2.5 py-1 rounded">
+              <div className="flex flex-col items-start">
+                <div
+                  style={{ width: `${scaleBarInfo.px}px` }}
+                  className="h-1 border-b border-l border-r border-white/75"
+                />
+                <span className="text-[9px] font-mono-num text-zinc-300 mt-0.5 leading-none">
+                  {scaleBarInfo.label}
+                </span>
               </div>
-              <div className="text-[10px] text-zinc-400/90 bg-black/65 px-2 py-0.5 rounded w-fit">
-                Haritada herhangi bir yere tıklayarak özel rota işareti bırakabilirsiniz
-              </div>
+              {cursorWorld && (
+                <span className="text-[10px] font-mono-num text-zinc-500 hidden sm:inline">
+                  {cursorWorld.x}, {cursorWorld.z}
+                </span>
+              )}
             </div>
 
-            {/* Bottom-right Zoom & Focus Controls */}
-            <div className="absolute bottom-3 right-3 flex flex-col gap-1.5">
+            {/* Bottom-right slim Zoom & Focus controls */}
+            <div className="absolute bottom-3 right-3 flex flex-col gap-1">
               <button
                 onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.32).toFixed(2))))}
-                className="w-9 h-9 hud-panel rounded flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
+                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
                 aria-label="Yakınlaştır"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z * 0.76).toFixed(2))))}
-                className="w-9 h-9 hud-panel rounded flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
+                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
                 aria-label="Uzaklaştır"
               >
-                <Minus className="w-4 h-4" />
+                <Minus className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => {
@@ -796,11 +826,11 @@ export function FullMapModal({
                   setPanZ(hud.z);
                   setZoom(3.4);
                 }}
-                title="Oyuncuya Odaklan"
-                className="w-9 h-9 hud-panel rounded flex items-center justify-center text-red-400 hover:bg-white/10 cursor-pointer"
+                title="Konumuma Odaklan"
+                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-red-400 hover:bg-white/10 cursor-pointer"
                 aria-label="Oyuncuya Odaklan"
               >
-                <Crosshair className="w-4 h-4" />
+                <Crosshair className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => {
@@ -808,96 +838,95 @@ export function FullMapModal({
                   setPanZ(0);
                   setZoom(1.0);
                 }}
-                title="Tüm Şehri Göster"
-                className="w-9 h-9 hud-panel rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 cursor-pointer text-[10px] font-mono-num font-bold"
+                title="Tüm Şehir"
+                className="w-8 h-8 hud-panel rounded flex items-center justify-center text-zinc-300 hover:bg-white/10 cursor-pointer"
                 aria-label="Tüm Şehir"
               >
-                TÜM
+                <Maximize2 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Right Directory, Search & Selected Actions */}
-          <div className="w-full lg:w-84 border-t lg:border-t-0 lg:border-l border-white/10 flex flex-col max-h-[280px] lg:max-h-none bg-[#101319]">
-            {/* Selected Card */}
-            <div className="p-3.5 border-b border-white/10 bg-[#151922] shrink-0">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+          {/* Right Panel: Clean, spacious & minimal */}
+          <div className="w-full lg:w-72 border-t lg:border-t-0 lg:border-l border-white/10 flex flex-col max-h-[250px] lg:max-h-none bg-[#0f1218]">
+            {/* Selected Location */}
+            <div className="p-4 border-b border-white/10 bg-[#141821] shrink-0">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
                 <span className="text-red-400 font-medium">{selTarget.badge}</span>
-                <span className="font-mono-num text-zinc-400">
+                <span className="font-mono-num">
                   {selDistM >= 1000 ? `${(selDistM / 1000).toFixed(1)} km` : `${selDistM} m`}
                 </span>
               </div>
-              <h3 className="font-display text-sm sm:text-base font-semibold text-white mt-0.5 truncate">
+              <h3 className="font-display text-sm font-semibold text-white mt-1 truncate">
                 {selTarget.title}
               </h3>
-              <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{selTarget.subtitle}</p>
-              <div className="flex gap-2 mt-2.5">
+              <p className="text-[11px] text-zinc-400 mt-0.5 truncate">{selTarget.subtitle}</p>
+              <div className="flex gap-2 mt-3">
                 <button
                   onClick={() => {
                     onSetGps(selTarget.x, selTarget.z, selTarget.gpsLabel);
                     onClose();
                   }}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
                 >
                   <Navigation className="w-3.5 h-3.5" />
-                  GPS Rota Çiz
+                  Rota Çiz
                 </button>
                 <button
                   onClick={() => {
                     onTeleport(selTarget.x, selTarget.z);
                     onClose();
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-200 border border-white/15 hover:bg-white/10 rounded cursor-pointer"
+                  className="px-3 flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-zinc-200 border border-white/15 hover:bg-white/10 rounded cursor-pointer"
                 >
                   <Compass className="w-3.5 h-3.5" />
-                  Yola Işınlan
+                  Git
                 </button>
               </div>
             </div>
 
-            {/* Search & Tabs */}
-            <div className="px-3 py-2 border-b border-white/10 space-y-2 shrink-0">
+            {/* Search & Compact Tabs */}
+            <div className="px-3 py-2.5 border-b border-white/10 space-y-2 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Bölge veya nokta ara..."
-                  className="w-full bg-[#0b0e14] border border-white/10 rounded pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-500"
+                  placeholder="Ara..."
+                  className="w-full bg-[#0a0d12] border border-white/10 rounded pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-500"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex gap-4 text-[11px] px-1">
                 <button
                   onClick={() => setTab('districts')}
-                  className={`py-1.5 text-[11px] font-medium rounded cursor-pointer ${
+                  className={`pb-1 border-b-2 transition-colors cursor-pointer ${
                     tab === 'districts'
-                      ? 'bg-red-600/20 text-white border border-red-500/40'
-                      : 'text-zinc-400 hover:bg-white/5 border border-transparent'
+                      ? 'border-red-500 text-white font-medium'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  Bölgeler ({filteredDistricts.length})
+                  Bölgeler
                 </button>
                 <button
                   onClick={() => setTab('pois')}
-                  className={`py-1.5 text-[11px] font-medium rounded cursor-pointer ${
+                  className={`pb-1 border-b-2 transition-colors cursor-pointer ${
                     tab === 'pois'
-                      ? 'bg-red-600/20 text-white border border-red-500/40'
-                      : 'text-zinc-400 hover:bg-white/5 border border-transparent'
+                      ? 'border-red-500 text-white font-medium'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  Noktalar ({filteredPois.length})
+                  Noktalar
                 </button>
               </div>
             </div>
 
-            {/* Scrollable List */}
-            <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+            {/* Calm Scrollable Directory */}
+            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.04]">
               {tab === 'districts' &&
                 filteredDistricts.map((d) => {
                   const isSel = selected.kind === 'district' && selected.item.id === d.id;
                   const distM = Math.round(Math.hypot(d.x - hud.x, d.z - hud.z));
-                  const discovered = hud.discoveredIds.includes(d.id);
                   return (
                     <button
                       key={d.id}
@@ -907,18 +936,11 @@ export function FullMapModal({
                         setPanZ(d.z);
                         setZoom((z) => Math.max(z, 2.2));
                       }}
-                      className={`w-full text-left px-3.5 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                         isSel ? 'bg-red-600/15 text-white' : 'text-zinc-300 hover:bg-white/5'
                       }`}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            discovered ? 'bg-red-500' : 'bg-zinc-600'
-                          }`}
-                        />
-                        <span className="text-xs font-medium truncate">{d.name}</span>
-                      </span>
+                      <span className="text-xs font-medium truncate">{d.name}</span>
                       <span className="text-[11px] font-mono-num text-zinc-500 shrink-0">
                         {(distM / 1000).toFixed(1)} km
                       </span>
@@ -938,19 +960,17 @@ export function FullMapModal({
                         setSelected({ kind: 'poi', item: p });
                         setPanX(p.x);
                         setPanZ(p.z);
-                        setZoom((z) => Math.max(z, 3.2));
+                        setZoom((z) => Math.max(z, 3.0));
                       }}
-                      className={`w-full text-left px-3.5 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                         isSel ? 'bg-red-600/15 text-white' : 'text-zinc-300 hover:bg-white/5'
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <span
                           style={{ backgroundColor: meta.color }}
-                          className="w-4 h-4 rounded-full text-[9px] font-mono-num font-bold text-[#0b0e14] flex items-center justify-center shrink-0"
-                        >
-                          {meta.short}
-                        </span>
+                          className="w-2 h-2 rounded-full shrink-0"
+                        />
                         <span className="text-xs font-medium truncate">{p.label}</span>
                       </span>
                       <span className="text-[11px] font-mono-num text-zinc-500 shrink-0">
@@ -959,19 +979,6 @@ export function FullMapModal({
                     </button>
                   );
                 })}
-            </div>
-
-            {/* Compact Legend Footer */}
-            <div className="px-3 py-2 border-t border-white/10 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400 shrink-0">
-              <span className="flex items-center gap-1">
-                <span className="w-2 h-2 bg-red-600 rounded-full" /> Rota / Sen
-              </span>
-              <span className="flex items-center gap-1">
-                <Car className="w-3 h-3 text-zinc-200" /> Araç
-              </span>
-              <span className="flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-amber-400" /> İşaret
-              </span>
             </div>
           </div>
         </div>

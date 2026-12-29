@@ -264,7 +264,7 @@ export function Minimap({ hud, roads, atlas, onClick }: MinimapProps) {
         ref={canvasRef}
         className="w-[116px] h-[116px] sm:w-[144px] sm:h-[144px] block rounded-full"
       />
-      <span className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-mono-num font-bold text-white/90 bg-[#0a0b0e]/85 px-1 rounded leading-tight">
+      <span className="absolute top-1.5 left-1/2 -translate-x-1/2 text-[9px] font-mono-num font-bold text-white/85 drop-shadow">
         K
       </span>
     </button>
