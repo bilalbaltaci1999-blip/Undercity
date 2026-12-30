@@ -848,8 +848,11 @@ export class AudioSystem {
   }
 
   public setRadioState(playing: boolean, station: number, volume?: number): void {
-    this.radioStation = ((station % 3) + 3) % 3;
-    if (typeof volume === 'number') {
+    // Persisted or external settings can be malformed; keep station indices integral
+    // and prevent NaN/Infinity from poisoning Web Audio gain automation.
+    const safeStation = Number.isFinite(station) ? Math.trunc(station) : 0;
+    this.radioStation = ((safeStation % 3) + 3) % 3;
+    if (typeof volume === 'number' && Number.isFinite(volume)) {
       this.radioVolume = Math.max(0, Math.min(1, volume));
     }
     this.radioPlaying = playing;
