@@ -241,8 +241,10 @@ let writeInFlight = false;
  * and verifies readback so UI only reports saved when confirmed.
  */
 export function persistSaveData(data: SaveDataV2): { ok: boolean; savedAt: number } {
+  // Never report success for a write that was skipped. The settings UI uses
+  // this result as a confirmation, so a concurrent save must fail explicitly.
   if (writeInFlight) {
-    return { ok: true, savedAt: data.savedAt };
+    return { ok: false, savedAt: data.savedAt };
   }
   writeInFlight = true;
   const savedAt = Date.now();
@@ -272,7 +274,9 @@ export function persistSaveData(data: SaveDataV2): { ok: boolean; savedAt: numbe
 
     // Readback verification
     const verify = localStorage.getItem(SAVE_STORAGE_KEY);
-    const ok = verify !== null && verify.length === serialized.length;
+    // Compare the complete payload, not just its length: equal-length corruption
+    // must not be mistaken for a successful save.
+    const ok = verify === serialized;
     return { ok, savedAt };
   } catch {
     return { ok: false, savedAt };
