@@ -680,6 +680,8 @@ export class DrivableVehicle {
     isRaining: boolean,
     trafficCheck?: (x: number, z: number, radius: number) => { hit: boolean; pushX: number; pushZ: number }
   ): { impact: number; isDrifting: boolean; isOffroad: boolean } {
+    // Bound frame time so a stalled mobile frame cannot cause a large physics teleport.
+    const frameDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.08)) : 0;
     let throttle = 0;
     let brake = 0;
     let steerInput = 0;
@@ -720,22 +722,22 @@ export class DrivableVehicle {
       }
     }
 
-    this.speed += accel * dt;
+    this.speed += accel * frameDt;
 
     // Aerodynamic + rolling drag
     const baseDrag = isOffroad ? 1.85 : 0.85;
     const drag = this.occupied ? (handbrake ? 4.8 : baseDrag) : 3.2;
     if (throttle < 0.05 && brake < 0.05) {
-      this.speed = THREE.MathUtils.damp(this.speed, 0, drag, dt);
+      this.speed = THREE.MathUtils.damp(this.speed, 0, drag, frameDt);
     } else if (handbrake) {
-      this.speed = THREE.MathUtils.damp(this.speed, 0, 3.6, dt);
+      this.speed = THREE.MathUtils.damp(this.speed, 0, 3.6, frameDt);
     }
     const maxAllowed = isOffroad ? this.spec.maxSpeed * 0.78 : this.spec.maxSpeed;
     this.speed = Math.max(-14, Math.min(maxAllowed, this.speed));
 
     // Steering & motorcycle lean physics
     const targetSteer = steerInput * (this.kind === 'moto' ? 0.48 : 0.54);
-    this.steerAngle = THREE.MathUtils.damp(this.steerAngle, targetSteer, 9, dt);
+    this.steerAngle = THREE.MathUtils.damp(this.steerAngle, targetSteer, 9, frameDt);
 
     const speedRatio = Math.min(1, Math.abs(this.speed) / 28);
     const turnDir = this.speed >= -0.2 ? 1 : -1;
@@ -745,7 +747,7 @@ export class DrivableVehicle {
       (handbrake ? 1.48 : 1.0) *
       (1 - speedRatio * (this.kind === 'moto' ? 0.25 : 0.38));
 
-    this.heading += this.steerAngle * turnRate * minTurnFactor * turnDir * dt;
+    this.heading += this.steerAngle * turnRate * minTurnFactor * turnDir * frameDt;
 
     // Safety guard against non-finite numeric state
     if (!Number.isFinite(this.speed)) this.speed = 0;
@@ -761,8 +763,8 @@ export class DrivableVehicle {
     const colRadius = this.kind === 'moto' ? 0.72 : 1.48;
     const vx = Math.sin(this.heading) * this.speed;
     const vz = Math.cos(this.heading) * this.speed;
-    const dxTotal = vx * dt;
-    const dzTotal = vz * dt;
+    const dxTotal = vx * frameDt;
+    const dzTotal = vz * frameDt;
     const stepDist = Math.hypot(dxTotal, dzTotal);
     const substeps = Math.max(1, Math.min(6, Math.ceil(stepDist / 0.85)));
 
@@ -823,7 +825,7 @@ export class DrivableVehicle {
       ? roadDeckYAt(this.x, this.z) + ROAD_SURFACE_OFFSET
       : Math.max(WATER_LEVEL + 0.2, groundHeightAt(this.x, this.z));
     const targetY = Number.isFinite(rawTargetY) ? rawTargetY : WATER_LEVEL + 0.3;
-    this.y = Math.max(targetY - 0.12, THREE.MathUtils.damp(this.y, targetY, 18, dt));
+    this.y = Math.max(targetY - 0.12, THREE.MathUtils.damp(this.y, targetY, 18, frameDt));
 
     const isDrifting =
       this.occupied &&
@@ -833,21 +835,21 @@ export class DrivableVehicle {
     // Suspension pitch/roll & dedicated motorcycle banking lean
     if (this.kind === 'moto') {
       const targetLean = -this.steerAngle * (0.35 + speedRatio * 0.75) * minTurnFactor;
-      this.leanAngle = THREE.MathUtils.damp(this.leanAngle, targetLean, 9.5, dt);
+      this.leanAngle = THREE.MathUtils.damp(this.leanAngle, targetLean, 9.5, frameDt);
       this.rollAngle = this.leanAngle;
-      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, -accel * 0.0045, 7, dt);
+      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, -accel * 0.0045, 7, frameDt);
     } else {
       this.rollAngle = THREE.MathUtils.damp(
         this.rollAngle,
         -this.steerAngle * speedRatio * 0.075,
         8,
-        dt
+        frameDt
       );
-      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, -accel * 0.0038, 7, dt);
+      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, -accel * 0.0038, 7, frameDt);
     }
 
     // Rotate wheels & steer front wheel pivots/handlebars
-    const wheelSpin = (this.speed * dt) / 0.37;
+    const wheelSpin = (this.speed * frameDt) / 0.37;
     for (let i = 0; i < this.wheels.length; i++) {
       this.wheels[i].rotation.x += wheelSpin;
     }
@@ -862,7 +864,7 @@ export class DrivableVehicle {
     }
 
     // Headlights & brake lights (with flicker / dim on severe crash damage)
-    this.damageFlickerClock += dt;
+    this.damageFlickerClock += frameDt;
     const braking = (this.occupied && (brake > 0.1 || handbrake)) || (!this.occupied && Math.abs(this.speed) > 0.5);
     this.brakeLightMat.emissiveIntensity = braking ? 3.0 : 0.32 + nightFactor * 0.6;
     const dmgRatio = 1 - this.health / 100;
