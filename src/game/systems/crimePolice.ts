@@ -173,6 +173,10 @@ export class CrimePoliceSystem {
     witnessed: boolean,
     inSafeZone: boolean
   ): { escalated: boolean; newLevel: number } {
+    // Reject invalid world coordinates before they can poison pursuit routes or crime telemetry.
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      return { escalated: false, newLevel: this.wantedLevel };
+    }
     if (inSafeZone) return { escalated: false, newLevel: this.wantedLevel };
     const now = performance.now();
     // Deduplicate identical crimes within a short window
@@ -441,6 +445,12 @@ export class CrimePoliceSystem {
     resolveWorldCollision?: (x: number, z: number, radius: number, entityY: number) => { x: number; z: number; collided: boolean },
     playerHeading = 0
   ): { clearedWanted: boolean; playerHitIntensity: number; nearestUnitDist: number; nearestUnitPan: number } {
+    // A transient invalid player transform should not propagate NaNs into police steering.
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) {
+      return { clearedWanted: false, playerHitIntensity: 0, nearestUnitDist: Infinity, nearestUnitPan: 0 };
+    }
+    const safeHeading = Number.isFinite(playerHeading) ? playerHeading : 0;
+    const safeMaxUnits = Number.isFinite(maxUnitsAllowed) ? Math.max(0, Math.min(3, Math.floor(maxUnitsAllowed))) : 0;
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
     this.sirenClock += safeDt;
 
@@ -472,7 +482,7 @@ export class CrimePoliceSystem {
       return { clearedWanted: false, playerHitIntensity: 0, nearestUnitDist: Infinity, nearestUnitPan: 0 };
     }
 
-    const targetUnits = Math.min(maxUnitsAllowed, this.wantedLevel <= 1 ? 1 : this.wantedLevel <= 3 ? 2 : 3);
+    const targetUnits = Math.min(safeMaxUnits, this.wantedLevel <= 1 ? 1 : this.wantedLevel <= 3 ? 2 : 3);
     this.spawnCooldown -= safeDt;
     if (this.units.length < targetUnits && this.spawnCooldown <= 0) {
       this.spawnPoliceUnit(px, pz, resolveWorldCollision);
@@ -485,8 +495,8 @@ export class CrimePoliceSystem {
     let nearestUnitPan = 0;
 
     // Right vector perpendicular to player camera/heading for stereo siren panning [-1..1]
-    const rightX = Math.cos(playerHeading);
-    const rightZ = -Math.sin(playerHeading);
+    const rightX = Math.cos(safeHeading);
+    const rightZ = -Math.sin(safeHeading);
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
