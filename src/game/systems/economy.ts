@@ -256,8 +256,8 @@ export class EconomySystem {
     ownedProperties: string[],
     claimedRewardIds: string[]
   ) {
-    this.cash = Math.max(0, Math.round(initialCash));
-    this.reputation = Math.max(0, Math.round(initialRep));
+    this.cash = Number.isFinite(initialCash) ? Math.max(0, Math.round(initialCash)) : 0;
+    this.reputation = Number.isFinite(initialRep) ? Math.max(0, Math.round(initialRep)) : 0;
     this.ownedItems = new Set(ownedItems);
     this.ownedProperties = new Set(ownedProperties);
     this.claimedRewards = new Set(claimedRewardIds);
@@ -275,13 +275,14 @@ export class EconomySystem {
     if (rewardId && this.claimedRewards.has(rewardId)) {
       return false;
     }
-    const safeCash = Math.max(0, Math.round(cashAmount));
-    const safeRep = Math.max(0, Math.round(repAmount));
+    // Invalid reward values must never turn a valid save balance into NaN/Infinity.
+    const safeCash = Number.isFinite(cashAmount) ? Math.max(0, Math.min(1_000_000_000, Math.round(cashAmount))) : 0;
+    const safeRep = Number.isFinite(repAmount) ? Math.max(0, Math.min(1_000_000_000, Math.round(repAmount))) : 0;
     if (rewardId) this.claimedRewards.add(rewardId);
 
-    this.cash += safeCash;
-    this.reputation += safeRep;
-    this.record(safeCash, reason);
+    this.cash = Math.min(9_000_000_000_000, this.cash + safeCash);
+    this.reputation = Math.min(9_000_000_000_000, this.reputation + safeRep);
+    this.record(safeCash, typeof reason === 'string' ? reason.slice(0, 160) : 'Ödül');
     return true;
   }
 
