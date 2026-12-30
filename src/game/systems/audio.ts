@@ -403,7 +403,7 @@ export class AudioSystem {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(680, t);
     osc.frequency.exponentialRampToValueAtTime(920, t + 0.035);
-    g.gain.setValueAtTime(0.028, t);
+    g.gain.setValueAtTime(0.028 * this.sfxVolume, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -419,7 +419,7 @@ export class AudioSystem {
     osc.type = confirm ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(confirm ? 220 : 420, t);
     osc.frequency.exponentialRampToValueAtTime(confirm ? 95 : 190, t + (confirm ? 0.14 : 0.065));
-    g.gain.setValueAtTime(confirm ? 0.14 : 0.06, t);
+    g.gain.setValueAtTime((confirm ? 0.14 : 0.06) * this.sfxVolume, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + (confirm ? 0.18 : 0.075));
     osc.connect(g);
     g.connect(this.masterGain);
@@ -473,7 +473,7 @@ export class AudioSystem {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(sprinting ? 105 : 85, this.ctx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(38, this.ctx.currentTime + 0.07);
-    g.gain.setValueAtTime(0.055, this.ctx.currentTime);
+    g.gain.setValueAtTime(0.055 * this.sfxVolume, this.ctx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.075);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -722,7 +722,7 @@ export class AudioSystem {
       osc.type = 'sine';
       osc.frequency.value = freq;
       const start = t + i * 0.065;
-      g.gain.setValueAtTime(0.09, start);
+      g.gain.setValueAtTime(0.09 * this.sfxVolume, start);
       g.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
       osc.connect(g);
       g.connect(this.masterGain!);
