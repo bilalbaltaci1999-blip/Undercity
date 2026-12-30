@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Volume2, VolumeX, RefreshCw } from 'lucide-react';
 import { checkForPWAUpdate } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -55,6 +55,15 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'latest' | 'updating' | 'offline' | 'unsupported'>('idle');
 
+  // Keep the settings drawer dismissible on keyboard, without leaking listeners.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const handleCheckUpdate = async () => {
     setUpdateState('checking');
     try {
@@ -92,10 +101,21 @@ export function SettingsDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/60">
-      <div className="hud-panel-solid w-full max-w-sm h-full flex flex-col border-l border-white/10">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-end bg-black/60 backdrop-blur-[2px]"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="undercity-settings-title"
+        className="hud-panel-solid w-full max-w-sm h-full flex flex-col border-l border-white/10 shadow-2xl animate-in slide-in-from-right duration-200"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-          <h2 className="font-display text-lg font-semibold text-white">Ayarlar</h2>
+          <h2 id="undercity-settings-title" className="font-display text-lg font-semibold text-white">Ayarlar</h2>
           <button
             onClick={onClose}
             className="p-2 text-zinc-400 hover:text-white rounded hover:bg-white/10 cursor-pointer"
