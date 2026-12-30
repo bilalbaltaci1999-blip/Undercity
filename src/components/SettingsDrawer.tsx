@@ -57,9 +57,17 @@ export function SettingsDrawer({
 
   const handleCheckUpdate = async () => {
     setUpdateState('checking');
-    const result = await checkForPWAUpdate();
-    setUpdateState(result);
-    if (result !== 'updating') {
+    try {
+      const result = await checkForPWAUpdate();
+      setUpdateState(result);
+      if (result !== 'updating') {
+        window.setTimeout(() => setUpdateState('idle'), 3000);
+      }
+    } catch (error) {
+      // A failed service-worker/network check must not leave the settings UI
+      // stuck on "Denetleniyor..." forever.
+      console.warn('UNDERCITY update check failed:', error);
+      setUpdateState('offline');
       window.setTimeout(() => setUpdateState('idle'), 3000);
     }
   };
