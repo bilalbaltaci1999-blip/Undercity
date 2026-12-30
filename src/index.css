@@ -191,3 +191,45 @@ input[type="range"].uc-range::-webkit-slider-thumb {
     animation: none !important;
   }
 }
+
+/* Refined interaction feedback: visible keyboard focus without changing the HUD layout. */
+:where(button, a, input, select, textarea, [role="button"]):focus-visible {
+  outline: 2px solid rgba(248, 113, 113, 0.96);
+  outline-offset: 3px;
+}
+
+button,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* Thin, unobtrusive scrollbars keep settings and phone panels visually clean. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.38) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.38);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(248, 113, 113, 0.65);
+}
+
+::selection {
+  background: rgba(229, 57, 69, 0.35);
+  color: #fff;
+}
+
