@@ -156,17 +156,19 @@ export function SettingsDrawer({
                   ['renderScale', 'Render Çözünürlüğü', [[0.6, '%60'], [0.8, '%80'], [1, '%100']]],
                   ['shadows', 'Gölge', [['off', 'Kapalı'], ['low', 'Düşük'], ['medium', 'Orta'], ['high', 'Yüksek']]],
                   ['reflections', 'Yansıma', [['off', 'Kapalı'], ['studio', 'Standart'], ['sky', 'Dinamik (deneysel)']]],
+                  ['textureFiltering', 'Doku Keskinliği', [[1, 'Düşük'], [4, 'Orta'], [8, 'Yüksek']]],
                   ['viewDistance', 'Görüş Mesafesi', [[0.7, 'Kısa'], [1, 'Normal'], [1.25, 'Uzun']]],
                   ['postProcessing', 'Efektler', [[false, 'Kapalı'], [true, 'Açık']]],
                   ['msaa', 'Kenar Yumuşatma', [[0, 'Kapalı'], [2, '2x'], [4, '4x']]],
                   ['bloom', 'Işık Parlaması', [[false, 'Kapalı'], [true, 'Açık']]],
+                  ['lensEffect', 'Mercek Efekti', [[false, 'Kapalı'], [true, 'Açık']]],
                 ] as Array<[keyof GraphicsSettings, string, Array<[GraphicsSettings[keyof GraphicsSettings], string]>]>
               ).map(([key, title, options]) => (
                 <label key={key} className="flex items-center justify-between text-xs text-zinc-300">
                   <span>{title}</span>
                   <select
                     value={String(hud.graphics[key])}
-                    disabled={(key === 'msaa' || key === 'bloom') && !hud.graphics.postProcessing}
+                    disabled={(key === 'msaa' || key === 'bloom' || key === 'lensEffect') && !hud.graphics.postProcessing}
                     onChange={(e) => {
                       const picked = options.find(([value]) => String(value) === e.target.value);
                       if (picked) onSetGraphics({ [key]: picked[0] } as Partial<GraphicsSettings>);

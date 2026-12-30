@@ -15,6 +15,7 @@ const GradeShader = {
     uVignette: { value: 0.22 },
     uGrain: { value: 0.018 },
     uTime: { value: 0 },
+    uAberration: { value: 0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -31,9 +32,17 @@ const GradeShader = {
     uniform float uVignette;
     uniform float uGrain;
     uniform float uTime;
+    uniform float uAberration;
     varying vec2 vUv;
     void main() {
-      vec3 col = texture2D(tDiffuse, vUv).rgb * uTint;
+      // Lens fringe: red and blue drift apart towards the edges only.
+      vec2 fromCenter = vUv - 0.5;
+      vec2 shift = fromCenter * dot(fromCenter, fromCenter) * uAberration;
+      vec3 col = vec3(
+        texture2D(tDiffuse, vUv - shift).r,
+        texture2D(tDiffuse, vUv).g,
+        texture2D(tDiffuse, vUv + shift).b
+      ) * uTint;
       col = (col - 0.5) * uContrast + 0.5;
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(luma), col, uSaturation);
@@ -56,7 +65,7 @@ export class PostPipeline {
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.Camera,
-    options: { bloom: boolean; msaa: number }
+    options: { bloom: boolean; msaa: number; lensEffect: boolean }
   ) {
     const size = renderer.getSize(new THREE.Vector2());
     const ratio = renderer.getPixelRatio();
@@ -73,6 +82,7 @@ export class PostPipeline {
     this.output = new OutputPass();
     this.composer.addPass(this.output);
     this.grade = new ShaderPass(GradeShader);
+    this.grade.uniforms.uAberration.value = options.lensEffect ? 0.012 : 0;
     this.composer.addPass(this.grade);
     this.setSize(size.x, size.y, ratio);
   }

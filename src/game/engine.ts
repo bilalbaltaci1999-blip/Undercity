@@ -437,6 +437,7 @@ export class UndercityEngine {
       await nextYield();
       if (this.disposed) return;
 
+      this.applyTextureFiltering();
       this.loadProgress = 90;
       this.loadStatus = 'Gölgelendiriciler ve aydınlatma hazırlanıyor...';
       // Prime environment, night materials, traffic lights & parked vehicles once before shader compile
@@ -622,6 +623,7 @@ export class UndercityEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('undercity:sw-updating', this.onAppUpdating);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.renderer.domElement.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mousemove', this.onMouseMove);
@@ -629,6 +631,11 @@ export class UndercityEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
   }
+
+  // The PWA reloads the page right after this event; keep the latest progress.
+  private onAppUpdating = (): void => {
+    this.saveNow();
+  };
 
   private onWindowBlur = (): void => {
     this.zeroInputs();
@@ -968,11 +975,29 @@ export class UndercityEngine {
 
     this.applyReflections();
     this.rebuildPost();
+    this.applyTextureFiltering();
 
     if (rebuildWorld) {
       this.world.rebuildAllLoaded(cfg.chunkRadius, cfg.treesPerChunkFactor, this.focusX(), this.focusZ());
       this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, this.focusX(), this.focusZ());
     }
+  }
+
+  private applyTextureFiltering(): void {
+    const level = Math.min(this.graphicsSettings().textureFiltering, this.renderer.capabilities.getMaxAnisotropy());
+    this.scene.traverse((obj) => {
+      const material = (obj as THREE.Mesh).material;
+      if (!material) return;
+      for (const m of Array.isArray(material) ? material : [material]) {
+        const std = m as THREE.MeshStandardMaterial;
+        for (const tex of [std.map, std.emissiveMap, std.roughnessMap, std.bumpMap]) {
+          if (tex && tex.anisotropy !== level) {
+            tex.anisotropy = level;
+            tex.needsUpdate = true;
+          }
+        }
+      }
+    });
   }
 
   private applyReflections(): void {
@@ -2790,6 +2815,7 @@ export class UndercityEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('undercity:sw-updating', this.onAppUpdating);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mousemove', this.onMouseMove);

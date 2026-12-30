@@ -11,15 +11,17 @@ export interface GraphicsSettings {
   msaa: 0 | 2 | 4; // used while post-processing is on
   bloom: boolean;
   postProcessing: boolean;
+  textureFiltering: 1 | 4 | 8; // anisotropic filtering level
+  lensEffect: boolean;
 }
 
 const STORAGE_KEY = 'undercity_gfx_v1';
 
 const PROFILE_DEFAULTS: Record<GraphicsQuality, GraphicsSettings> = {
-  low: { renderScale: 1, shadows: 'off', reflections: 'studio', viewDistance: 1, msaa: 0, bloom: false, postProcessing: false },
-  medium: { renderScale: 1, shadows: 'medium', reflections: 'studio', viewDistance: 1, msaa: 2, bloom: false, postProcessing: true },
-  high: { renderScale: 1, shadows: 'high', reflections: 'studio', viewDistance: 1, msaa: 4, bloom: true, postProcessing: true },
-  ultra: { renderScale: 1, shadows: 'high', reflections: 'studio', viewDistance: 1, msaa: 4, bloom: true, postProcessing: true },
+  low: { renderScale: 1, shadows: 'off', reflections: 'studio', viewDistance: 1, msaa: 0, bloom: false, postProcessing: false, textureFiltering: 1, lensEffect: false },
+  medium: { renderScale: 1, shadows: 'medium', reflections: 'studio', viewDistance: 1, msaa: 2, bloom: false, postProcessing: true, textureFiltering: 4, lensEffect: false },
+  high: { renderScale: 1, shadows: 'high', reflections: 'studio', viewDistance: 1, msaa: 4, bloom: true, postProcessing: true, textureFiltering: 4, lensEffect: false },
+  ultra: { renderScale: 1, shadows: 'high', reflections: 'studio', viewDistance: 1, msaa: 4, bloom: true, postProcessing: true, textureFiltering: 8, lensEffect: true },
 };
 
 const SHADOW_SIZES: Record<Exclude<ShadowLevel, 'off'>, number> = { low: 512, medium: 1024, high: 2048 };
@@ -36,6 +38,8 @@ function sanitize(raw: unknown): Partial<GraphicsSettings> {
   if ([0, 2, 4].includes(r.msaa as number)) out.msaa = r.msaa as 0 | 2 | 4;
   if (typeof r.bloom === 'boolean') out.bloom = r.bloom;
   if (typeof r.postProcessing === 'boolean') out.postProcessing = r.postProcessing;
+  if ([1, 4, 8].includes(r.textureFiltering as number)) out.textureFiltering = r.textureFiltering as 1 | 4 | 8;
+  if (typeof r.lensEffect === 'boolean') out.lensEffect = r.lensEffect;
   return out;
 }
 
