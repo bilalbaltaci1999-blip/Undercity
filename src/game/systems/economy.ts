@@ -122,6 +122,14 @@ export const SHOP_ITEMS: ShopItemDef[] = [
     kind: 'permanent',
   },
   {
+    id: 'item-vip-courier-pass',
+    shopId: 'shop-logistics-supply',
+    name: 'VIP Kurye Kartı',
+    description: 'Kalıcı ayrıcalık: görev ve şehir olayı ödüllerine +10% bonus.',
+    price: 4600,
+    kind: 'permanent',
+  },
+  {
     id: 'item-clean-plate',
     shopId: 'shop-logistics-supply',
     name: 'Geçici Plaka Seti',
@@ -281,6 +289,7 @@ export class EconomySystem {
     let mult = 1;
     if (this.ownedItems.has('item-city-scanner')) mult += 0.25;
     if (this.ownedItems.has('item-turbo-kit')) mult += 0.2;
+    if (this.ownedItems.has('item-vip-courier-pass')) mult += 0.1;
     return mult;
   }
 
