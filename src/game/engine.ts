@@ -22,6 +22,15 @@ import {
   WorldPoint,
 } from './types';
 import { MaterialLibrary } from './rendering/materials';
+import {
+  effectiveConfig,
+  GraphicsSettings,
+  loadGraphicsOverrides,
+  resolveGraphicsSettings,
+  saveGraphicsOverrides,
+} from './rendering/graphicsSettings';
+import { PostPipeline } from './rendering/postProcessing';
+import { SkyReflection } from './rendering/skyReflection';
 import { EnvironmentSystem } from './systems/environment';
 import { AudioSystem } from './systems/audio';
 import { WorldManager } from './world/worldManager';
@@ -161,6 +170,10 @@ export class UndercityEngine {
   private baseExposure = 1.16;
 
   private quality: GraphicsQuality;
+  private gfxOverrides = loadGraphicsOverrides();
+  private post: PostPipeline | null = null;
+  private studioEnv: THREE.WebGLRenderTarget | null = null;
+  private skyReflection: SkyReflection | null = null;
   private weather: WeatherMode = 'clear';
   private timeOfDay = 21.85; // Glowing nocturnal metropolis for cinematic intro & menu
   private autoTime = true;
@@ -228,7 +241,7 @@ export class UndercityEngine {
     }
     this.loadIntroPrefs();
 
-    const cfg = GRAPHICS_PROFILES[this.quality];
+    const cfg = this.graphicsConfig();
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -237,9 +250,8 @@ export class UndercityEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.22; // Opens smoothly out of darkness on intro reveal
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, cfg.pixelRatioMax)
-    );
+    this.renderer.setPixelRatio(this.basePixelRatio());
+    this.renderer.info.autoReset = false; // counted per frame across all post passes
     this.renderer.shadowMap.enabled = cfg.shadows && !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false; // Enabled cleanly once boot finishes
@@ -252,13 +264,6 @@ export class UndercityEngine {
 
     this.scene = new THREE.Scene();
 
-    // Studio environment map for crisp metallic & glass skyscraper reflections (skipped on software GL)
-    if (!this.isSoftwareGl) {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
-    }
-
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(60, aspect, 0.55, cfg.cameraFar);
 
@@ -268,6 +273,8 @@ export class UndercityEngine {
     );
     this.mats = new MaterialLibrary(maxAniso);
     this.env = new EnvironmentSystem(this.scene, cfg);
+    this.applyReflections();
+    this.rebuildPost();
     this.audio = new AudioSystem();
     this.world = new WorldManager(this.scene, this.mats);
     this.totalRoadKm = this.world.roads.getTotalRoadKm();
@@ -385,7 +392,7 @@ export class UndercityEngine {
     this.bootRunning = true;
 
     try {
-      const cfg = GRAPHICS_PROFILES[this.quality];
+      const cfg = this.graphicsConfig();
       this.loadProgress = 12;
       this.loadStatus = 'Atmosfer ve ışıklandırma hazırlanıyor...';
       this.emitHud();
@@ -467,7 +474,7 @@ export class UndercityEngine {
           if (this.renderer.shadowMap.enabled) {
             this.renderer.shadowMap.needsUpdate = true;
           }
-          this.renderer.render(this.scene, this.camera);
+          this.drawFrame();
         } catch (err) {
           this.guard.recordError(`First frame warmup: ${err instanceof Error ? err.message : String(err)}`);
           console.warn('UNDERCITY first-frame warmup skipped:', err);
@@ -479,7 +486,7 @@ export class UndercityEngine {
 
       if (!this.contextLost) {
         try {
-          this.renderer.render(this.scene, this.camera);
+          this.drawFrame();
         } catch (err) {
           this.guard.recordError(`Second frame warmup: ${err instanceof Error ? err.message : String(err)}`);
           console.warn('UNDERCITY second-frame warmup skipped:', err);
@@ -649,6 +656,9 @@ export class UndercityEngine {
     if (this.renderer.shadowMap.enabled) {
       this.renderer.shadowMap.needsUpdate = true;
     }
+    // GPU-baked maps and render targets do not survive a context loss.
+    this.applyReflections();
+    this.rebuildPost();
     this.onContextLostChange?.(false);
   };
 
@@ -659,6 +669,7 @@ export class UndercityEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.post?.setSize(w, h, this.renderer.getPixelRatio());
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -898,19 +909,113 @@ export class UndercityEngine {
   }
 
   public setQuality(q: GraphicsQuality): void {
-    if (this.quality === q) return;
+    if (this.quality === q && Object.keys(this.gfxOverrides).length === 0) return;
     this.quality = q;
-    const cfg = GRAPHICS_PROFILES[q];
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, cfg.pixelRatioMax)
-    );
+    // Picking a preset resets the individual options to that preset.
+    this.gfxOverrides = {};
+    saveGraphicsOverrides(this.gfxOverrides);
+    this.applyGraphics(true);
+    this.saveNow();
+    this.emitHud();
+  }
+
+  public setGraphics(patch: Partial<GraphicsSettings>): void {
+    this.gfxOverrides = { ...this.gfxOverrides, ...patch };
+    saveGraphicsOverrides(this.gfxOverrides);
+    this.applyGraphics(false);
+    this.emitHud();
+  }
+
+  private graphicsSettings(): GraphicsSettings {
+    return resolveGraphicsSettings(this.quality, this.gfxOverrides);
+  }
+
+  private graphicsConfig() {
+    return effectiveConfig(this.quality, this.graphicsSettings());
+  }
+
+  private basePixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const max = GRAPHICS_PROFILES[this.quality].pixelRatioMax;
+    return Math.min(window.devicePixelRatio, max) * this.graphicsSettings().renderScale;
+  }
+
+  private setRenderRatio(ratio: number): void {
+    this.renderer.setPixelRatio(ratio);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    this.post?.setSize(size.x, size.y, ratio);
+  }
+
+  private applyGraphics(rebuildWorld: boolean): void {
+    const cfg = this.graphicsConfig();
+    this.setRenderRatio(this.basePixelRatio());
     this.camera.far = cfg.cameraFar;
     this.camera.updateProjectionMatrix();
     this.env.applyGraphicsConfig(cfg, this.isSoftwareGl);
-    this.world.rebuildAllLoaded(cfg.chunkRadius, cfg.treesPerChunkFactor, this.focusX(), this.focusZ());
-    this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, this.focusX(), this.focusZ());
-    this.saveNow();
-    this.emitHud();
+
+    const shadows = cfg.shadows && !this.isSoftwareGl;
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
+      // Shadow support is compiled into each shader, so they must be rebuilt.
+      this.scene.traverse((obj) => {
+        const material = (obj as THREE.Mesh).material;
+        if (Array.isArray(material)) material.forEach((m) => (m.needsUpdate = true));
+        else if (material) material.needsUpdate = true;
+      });
+    }
+    this.renderer.shadowMap.autoUpdate = shadows;
+    this.renderer.shadowMap.needsUpdate = shadows;
+
+    this.applyReflections();
+    this.rebuildPost();
+
+    if (rebuildWorld) {
+      this.world.rebuildAllLoaded(cfg.chunkRadius, cfg.treesPerChunkFactor, this.focusX(), this.focusZ());
+      this.livingCity.setCounts(cfg.trafficCount, cfg.npcCount, this.focusX(), this.focusZ());
+    }
+  }
+
+  private applyReflections(): void {
+    this.skyReflection?.dispose();
+    this.skyReflection = null;
+    this.studioEnv?.dispose();
+    this.studioEnv = null;
+    this.scene.environment = null;
+    const level = this.graphicsSettings().reflections;
+    if (this.isSoftwareGl || level === 'off') return;
+
+    if (level === 'sky') {
+      this.skyReflection = new SkyReflection(this.renderer, this.env.skyMaterial);
+      this.scene.environment = this.skyReflection.update(this.timeOfDay, this.weather, performance.now() * 0.001);
+      return;
+    }
+    // Studio environment map for crisp metallic & glass skyscraper reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.studioEnv = pmrem.fromScene(room, 0.04);
+    this.scene.environment = this.studioEnv.texture;
+    room.dispose();
+    pmrem.dispose();
+  }
+
+  private rebuildPost(): void {
+    this.post?.dispose();
+    this.post = null;
+    this.env.setLinearSkyOutput(false);
+    const s = this.graphicsSettings();
+    if (this.isSoftwareGl || !s.postProcessing) return;
+    try {
+      this.post = new PostPipeline(this.renderer, this.scene, this.camera, s);
+      this.env.setLinearSkyOutput(true);
+    } catch (err) {
+      this.guard.recordError(`Post-processing: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private drawFrame(): void {
+    this.renderer.info.reset();
+    if (this.post) this.post.render(this.timeOfDay, performance.now() * 0.001);
+    else this.renderer.render(this.scene, this.camera);
   }
 
   public setWeather(w: WeatherMode): void {
@@ -1144,7 +1249,7 @@ export class UndercityEngine {
     try {
       this.audio.unlock();
       this.audio.playCameraShutter();
-      this.renderer.render(this.scene, this.camera);
+      this.drawFrame();
       // Downscale cleanly to keep localStorage fast & quota-safe while looking crisp inside the phone gallery
       const src = this.renderer.domElement;
       const maxW = 720;
@@ -1520,7 +1625,7 @@ export class UndercityEngine {
   }
 
   public teleportTo(x: number, z: number): void {
-    const cfg = GRAPHICS_PROFILES[this.quality];
+    const cfg = this.graphicsConfig();
     const safe = this.world.roads.findSafeRoadPoint(x, z);
     const tx = safe.x;
     const tz = safe.z;
@@ -1588,7 +1693,7 @@ export class UndercityEngine {
   }
 
   public trimMemoryCache(): void {
-    const cfg = GRAPHICS_PROFILES[this.quality];
+    const cfg = this.graphicsConfig();
     this.world.rebuildAllLoaded(cfg.chunkRadius, cfg.treesPerChunkFactor, this.focusX(), this.focusZ());
     this.emitHud();
   }
@@ -1779,7 +1884,7 @@ export class UndercityEngine {
       this.fpsAcc = 0;
     }
 
-    const cfg = GRAPHICS_PROFILES[this.quality];
+    const cfg = this.graphicsConfig();
 
     // Advance intro timeline smoothly with tighter dt cap (prevents frame-1 jumps)
     if (this.phase === 'intro') {
@@ -1891,8 +1996,7 @@ export class UndercityEngine {
       if (!this.isSoftwareGl) {
         const nextScale = this.guard.tickPerf(dt, this.currentFps);
         if (nextScale !== null) {
-          const baseRatio = Math.min(window.devicePixelRatio, cfg.pixelRatioMax);
-          this.renderer.setPixelRatio(Math.max(0.75, baseRatio * nextScale));
+          this.setRenderRatio(Math.max(0.6, this.basePixelRatio() * nextScale));
         }
       }
     }
@@ -2158,6 +2262,10 @@ export class UndercityEngine {
     const envState = this.env.update(dt, this.scene, this.timeOfDay, this.weather, fx, fy, fz, now * 0.001);
     this.nightFactor = envState.nightFactor;
     this.mats.updateAtmosphere(envState.nightFactor, envState.wetness, now * 0.001);
+    const skyEnv = this.skyReflection?.update(this.timeOfDay, this.weather, now * 0.001);
+    if (skyEnv) this.scene.environment = skyEnv;
+    // The baked sky is already dark at night; dimming it again would turn glass black.
+    if (this.skyReflection) this.scene.environmentIntensity = 1.4;
     if (envState.thunderTriggered) {
       this.audio.playThunder();
     }
@@ -2221,7 +2329,7 @@ export class UndercityEngine {
     // Live spatial panning, attenuation & lip-sync level update for active Turkish dubbing
     this.voiceover.updateListener(this.camera.position.x, this.camera.position.z, this.cameraYaw, dt);
 
-    this.renderer.render(this.scene, this.camera);
+    this.drawFrame();
 
     // Throttled HUD updates (intro visual timeline runs directly via 60FPS DOM callback)
     this.hudTimer += dt;
@@ -2569,6 +2677,7 @@ export class UndercityEngine {
       timeOfDay: this.timeOfDay,
       weather: this.weather,
       quality: this.quality,
+      graphics: this.graphicsSettings(),
       autoTime: this.autoTime,
       muted: this.audio.isMuted(),
       cameraMode: this.cameraMode,
@@ -2696,6 +2805,9 @@ export class UndercityEngine {
     this.livingCity.dispose();
     this.player.dispose();
     this.world.dispose();
+    this.post?.dispose();
+    this.skyReflection?.dispose();
+    this.studioEnv?.dispose();
     this.env.dispose();
     this.mats.dispose();
     this.voiceover.dispose();

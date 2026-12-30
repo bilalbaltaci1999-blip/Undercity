@@ -30,6 +30,7 @@ import {
   createStorefrontTexture,
   createWoodPlankTexture,
 } from './textures';
+import { addPuddles } from './wetRoads';
 
 /**
  * Shared PBR material library for UNDERCITY.
@@ -360,6 +361,7 @@ export class MaterialLibrary {
       this.asphaltRace,
       this.runwayMat
     );
+    for (const road of this.wetRoadMats) addPuddles(road, this.puddleWetness);
 
     this.sidewalkMat = new THREE.MeshStandardMaterial({
       map: sideTex,
@@ -492,6 +494,7 @@ export class MaterialLibrary {
 
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      color: 0xb4b8be, // keeps sunlit ground from clipping to white
       roughness: 0.96,
       metalness: 0.0,
       side: THREE.FrontSide,
@@ -781,10 +784,12 @@ export class MaterialLibrary {
   private lastNightFactor = -1;
   private lastWetness = -1;
   private lastTrafficPhase = -1;
+  private readonly puddleWetness = { value: 0 };
 
   public updateAtmosphere(nightFactor: number, wetness: number, elapsedSec = 0): void {
     // Advance animated water ripple shader
     this.waterUniforms.uTime.value = elapsedSec;
+    this.puddleWetness.value = wetness;
 
     const nightDirty = Math.abs(nightFactor - this.lastNightFactor) > 0.004;
     if (nightDirty) {

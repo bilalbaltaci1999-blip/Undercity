@@ -5,6 +5,7 @@ import { DEFAULT_APPEARANCE, HudSnapshot } from './game/types';
 import { Minimap } from './components/Minimap';
 import { FullMapModal } from './components/FullMapModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
+import { resolveGraphicsSettings } from './game/rendering/graphicsSettings';
 import { GarageModal } from './components/GarageModal';
 import { PhoneModal } from './components/PhoneModal';
 import { ShopModal } from './components/ShopModal';
@@ -41,6 +42,7 @@ const INITIAL_HUD: HudSnapshot = {
   timeOfDay: 15.2,
   weather: 'clear',
   quality: 'medium',
+  graphics: resolveGraphicsSettings('medium', {}),
   autoTime: true,
   muted: false,
   cameraMode: 'follow',
@@ -719,6 +721,7 @@ export default function App() {
           onToggleTouchControls={() => setTouchOverride((v) => !v)}
           onClose={() => setSettingsOpen(false)}
           onSetQuality={(q) => engineRef.current?.setQuality(q)}
+          onSetGraphics={(patch) => engineRef.current?.setGraphics(patch)}
           onSetWeather={(w) => engineRef.current?.setWeather(w)}
           onSetTimePreset={(t) => engineRef.current?.setTimePreset(t)}
           onSetTimeOfDay={(h) => engineRef.current?.setTimeOfDay(h)}

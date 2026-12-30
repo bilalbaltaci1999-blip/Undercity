@@ -1,4 +1,5 @@
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+import type { GraphicsSettings } from './rendering/graphicsSettings';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 export type WeatherMode = 'clear' | 'cloudy' | 'rain' | 'fog' | 'storm';
 export type TimePreset = 'dawn' | 'day' | 'sunset' | 'night';
 export type CameraMode = 'follow' | 'far' | 'hood';
@@ -258,6 +259,7 @@ export interface HudSnapshot {
   timeOfDay: number; // 0..24
   weather: WeatherMode;
   quality: GraphicsQuality;
+  graphics: GraphicsSettings;
   autoTime: boolean;
   muted: boolean;
   cameraMode: CameraMode;
@@ -675,6 +677,22 @@ export const GRAPHICS_PROFILES: Record<GraphicsQuality, GraphicsConfig> = {
     npcCount: 44,
     rainCount: 2000,
     treesPerChunkFactor: 1.15,
+  },
+  ultra: {
+    id: 'ultra',
+    label: 'Ultra',
+    pixelRatioMax: 2.0,
+    shadows: true,
+    shadowMapSize: 4096,
+    shadowRange: 150,
+    chunkRadius: 3,
+    fogNear: 620,
+    fogFar: 2600,
+    cameraFar: 5600,
+    trafficCount: 60,
+    npcCount: 50,
+    rainCount: 2000,
+    treesPerChunkFactor: 1.3,
   },
 };
 

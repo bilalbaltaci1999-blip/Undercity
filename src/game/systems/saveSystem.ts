@@ -121,7 +121,7 @@ function parseAndValidateSave(
 
     const q = parsed.settings?.quality;
     const validQuality: GraphicsQuality | null =
-      q === 'low' || q === 'medium' || q === 'high' ? q : null;
+      q === 'low' || q === 'medium' || q === 'high' || q === 'ultra' ? q : null;
 
     const merged: SaveDataV2 = {
       version: SAVE_VERSION,
@@ -219,7 +219,7 @@ export function loadSaveData(): { data: SaveDataV2; recovered: boolean; migrated
       migrated = true;
     }
     const legacyQuality = localStorage.getItem('undercity_quality_v1');
-    if (legacyQuality === 'low' || legacyQuality === 'medium' || legacyQuality === 'high') {
+    if (legacyQuality === 'low' || legacyQuality === 'medium' || legacyQuality === 'high' || legacyQuality === 'ultra') {
       defaults.settings.quality = legacyQuality;
       migrated = true;
     }

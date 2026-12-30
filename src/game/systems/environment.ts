@@ -29,6 +29,7 @@ export class EnvironmentSystem {
     uTime: { value: number };
     uOvercast: { value: number };
     uDayFactor: { value: number };
+    uLinearOutput: { value: number };
   };
   private readonly stars: THREE.Points;
   private readonly starMat: THREE.PointsMaterial;
@@ -82,6 +83,7 @@ export class EnvironmentSystem {
       uTime: { value: 0 },
       uOvercast: { value: 0 },
       uDayFactor: { value: 1 },
+      uLinearOutput: { value: 0 },
     };
     const skyGeo = new THREE.SphereGeometry(4200, 24, 16);
     const skyMat = new THREE.ShaderMaterial({
@@ -106,6 +108,7 @@ export class EnvironmentSystem {
         uniform float uTime;
         uniform float uOvercast;
         uniform float uDayFactor;
+        uniform float uLinearOutput;
         varying vec3 vWorldDir;
 
         float hash21(vec2 p) {
@@ -179,6 +182,9 @@ export class EnvironmentSystem {
             col = mix(col, cloudCol, opacity);
           }
 
+          // The colours above are authored for direct display. Render targets (post-processing,
+          // reflection bake) expect linear light, which is tone mapped later.
+          col = mix(col, pow(max(col, 0.0), vec3(2.2)), uLinearOutput);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -234,6 +240,14 @@ export class EnvironmentSystem {
     this.rainPoints.frustumCulled = false;
     this.rainPoints.visible = false;
     scene.add(this.rainPoints);
+  }
+
+  public setLinearSkyOutput(linear: boolean): void {
+    this.skyUniforms.uLinearOutput.value = linear ? 1 : 0;
+  }
+
+  public get skyMaterial(): THREE.ShaderMaterial {
+    return this.skyDome.material as THREE.ShaderMaterial;
   }
 
   public applyGraphicsConfig(config: GraphicsConfig, isSoftwareGl: boolean): void {
@@ -375,9 +389,9 @@ export class EnvironmentSystem {
     } else {
       // Crisp cool-blue moonlight key at night for clear road, curb & car separation
       _sunColor.setRGB(0.62, 0.74, 0.96);
-      this.sunLight.intensity = 1.05 * (1 - overcast * 0.32);
+      this.sunLight.intensity = 0.6 * (1 - overcast * 0.32);
     }
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.95, 0.72, dayFactor);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.35, 0.72, dayFactor);
     if (this.lightningFlash > 0.02) {
       this.sunLight.intensity += this.lightningFlash * 2.4;
       _sunColor.lerp(_flashSunCol, this.lightningFlash * 0.65);
@@ -400,7 +414,9 @@ export class EnvironmentSystem {
     );
     this.hemiLight.color.copy(_hemiSky);
     this.hemiLight.groundColor.copy(_hemiGround);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(1.08, 0.98, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.5, 0.98, dayFactor);
+    // The reflection map also lights surfaces, so it has to dim after dark.
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.4, 1, dayFactor);
 
     // Smooth asphalt wetness accumulation / drying
     const isWetWeather = weather === 'rain' || weather === 'storm';

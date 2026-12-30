@@ -9,6 +9,7 @@ import {
   TimePreset,
   WeatherMode,
 } from '../game/types';
+import type { GraphicsSettings } from '../game/rendering/graphicsSettings';
 
 interface SettingsDrawerProps {
   hud: HudSnapshot;
@@ -16,6 +17,7 @@ interface SettingsDrawerProps {
   onToggleTouchControls: () => void;
   onClose: () => void;
   onSetQuality: (q: GraphicsQuality) => void;
+  onSetGraphics: (patch: Partial<GraphicsSettings>) => void;
   onSetWeather: (w: WeatherMode) => void;
   onSetTimePreset: (t: TimePreset) => void;
   onSetTimeOfDay: (h: number) => void;
@@ -38,6 +40,7 @@ export function SettingsDrawer({
   onToggleTouchControls,
   onClose,
   onSetQuality,
+  onSetGraphics,
   onSetWeather,
   onSetTimePreset,
   onSetTimeOfDay,
@@ -129,8 +132,8 @@ export function SettingsDrawer({
           {/* Graphics Quality */}
           <section>
             <div className="text-xs font-medium text-zinc-400 mb-2">Grafik Kalitesi</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((q) => (
                 <button
                   key={q}
                   onClick={() => onSetQuality(q)}
@@ -147,6 +150,38 @@ export function SettingsDrawer({
             <p className="text-[11px] text-zinc-500 mt-2">
               Çözünürlük, gölge kalitesi, yüklenen bölge yarıçapı, trafik yoğunluğu ve görüş mesafesini gerçekten değiştirir.
             </p>
+            <div className="mt-3 space-y-2">
+              {(
+                [
+                  ['renderScale', 'Render Çözünürlüğü', [[0.6, '%60'], [0.8, '%80'], [1, '%100']]],
+                  ['shadows', 'Gölge', [['off', 'Kapalı'], ['low', 'Düşük'], ['medium', 'Orta'], ['high', 'Yüksek']]],
+                  ['reflections', 'Yansıma', [['off', 'Kapalı'], ['studio', 'Standart'], ['sky', 'Dinamik (deneysel)']]],
+                  ['viewDistance', 'Görüş Mesafesi', [[0.7, 'Kısa'], [1, 'Normal'], [1.25, 'Uzun']]],
+                  ['postProcessing', 'Efektler', [[false, 'Kapalı'], [true, 'Açık']]],
+                  ['msaa', 'Kenar Yumuşatma', [[0, 'Kapalı'], [2, '2x'], [4, '4x']]],
+                  ['bloom', 'Işık Parlaması', [[false, 'Kapalı'], [true, 'Açık']]],
+                ] as Array<[keyof GraphicsSettings, string, Array<[GraphicsSettings[keyof GraphicsSettings], string]>]>
+              ).map(([key, title, options]) => (
+                <label key={key} className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>{title}</span>
+                  <select
+                    value={String(hud.graphics[key])}
+                    disabled={(key === 'msaa' || key === 'bloom') && !hud.graphics.postProcessing}
+                    onChange={(e) => {
+                      const picked = options.find(([value]) => String(value) === e.target.value);
+                      if (picked) onSetGraphics({ [key]: picked[0] } as Partial<GraphicsSettings>);
+                    }}
+                    className="bg-zinc-900 border border-white/10 rounded px-2 py-1 text-zinc-200 disabled:opacity-40"
+                  >
+                    {options.map(([value, label]) => (
+                      <option key={String(value)} value={String(value)}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
           </section>
 
           {/* Weather */}
