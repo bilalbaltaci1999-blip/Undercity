@@ -224,9 +224,10 @@ export function loadPhoneData(): PhonePersistData {
 }
 
 export function savePhoneData(data: PhonePersistData): { ok: boolean; trimmed?: boolean } {
+  let safeData: PhonePersistData | null = null;
   try {
     if (!data || data.version !== 1 || !data.settings) return { ok: false };
-    const safeData: PhonePersistData = {
+    safeData = {
       version: 1,
       settings: sanitizePhoneSettings(data.settings),
       notes: Array.isArray(data.notes) ? data.notes.filter(isRecord).slice(0, 50) as unknown as PhoneNote[] : [],
@@ -235,10 +236,12 @@ export function savePhoneData(data: PhonePersistData): { ok: boolean; trimmed?: 
       gallery: Array.isArray(data.gallery) ? data.gallery.filter(isRecord).slice(0, MAX_GALLERY) as unknown as PhonePhoto[] : [],
       socialPosts: Array.isArray(data.socialPosts) ? data.socialPosts.filter(isRecord).slice(0, MAX_POSTS) as unknown as SocialPost[] : [],
     };
+    if (!safeData) return { ok: false };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(safeData));
     return { ok: true };
   } catch {
     // Gracefully drop oldest gallery photos if storage quota is tight
+    if (!safeData) return { ok: false };
     let workingGallery = [...safeData.gallery];
     while (workingGallery.length > 0) {
       workingGallery = workingGallery.slice(0, -1);
