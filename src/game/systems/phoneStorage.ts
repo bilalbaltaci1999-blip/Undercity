@@ -81,6 +81,39 @@ export const DEFAULT_PHONE_SETTINGS: PhoneSettings = {
   radioVolume: 0.45,
 };
 
+const WALLPAPERS: WallpaperId[] = ['obsidian', 'crimson', 'coast', 'midnight', 'asphalt'];
+const RINGTONES: RingtoneStyle[] = ['klasik', 'modern', 'sessiz'];
+
+function clampSetting(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(min, Math.min(max, value))
+    : fallback;
+}
+
+function sanitizePhoneSettings(value: unknown): PhoneSettings {
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Partial<PhoneSettings>
+    : {};
+  return {
+    wallpaper: WALLPAPERS.includes(raw.wallpaper as WallpaperId)
+      ? raw.wallpaper as WallpaperId
+      : DEFAULT_PHONE_SETTINGS.wallpaper,
+    brightness: clampSetting(raw.brightness, 0.45, 1, DEFAULT_PHONE_SETTINGS.brightness),
+    ringtoneStyle: RINGTONES.includes(raw.ringtoneStyle as RingtoneStyle)
+      ? raw.ringtoneStyle as RingtoneStyle
+      : DEFAULT_PHONE_SETTINGS.ringtoneStyle,
+    notificationsEnabled: typeof raw.notificationsEnabled === 'boolean'
+      ? raw.notificationsEnabled
+      : DEFAULT_PHONE_SETTINGS.notificationsEnabled,
+    radioStation: Math.round(clampSetting(raw.radioStation, 0, 2, DEFAULT_PHONE_SETTINGS.radioStation)),
+    radioVolume: clampSetting(raw.radioVolume, 0, 1, DEFAULT_PHONE_SETTINGS.radioVolume),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function createSeedMessages(): PhoneMessage[] {
   const now = Date.now();
   return [
@@ -170,22 +203,19 @@ export function loadPhoneData(): PhonePersistData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultPhoneData();
-    const parsed = JSON.parse(raw) as Partial<PhonePersistData>;
-    if (parsed.version !== 1) return createDefaultPhoneData();
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || parsed.version !== 1) return createDefaultPhoneData();
     return {
       version: 1,
-      settings: {
-        ...DEFAULT_PHONE_SETTINGS,
-        ...(parsed.settings ?? {}),
-      },
-      notes: Array.isArray(parsed.notes) ? parsed.notes.slice(0, 50) : [],
+      settings: sanitizePhoneSettings(parsed.settings),
+      notes: Array.isArray(parsed.notes) ? parsed.notes.filter(isRecord).slice(0, 50) as unknown as PhoneNote[] : [],
       messages: Array.isArray(parsed.messages)
-        ? parsed.messages.slice(-MAX_MESSAGES)
+        ? parsed.messages.filter(isRecord).slice(-MAX_MESSAGES) as unknown as PhoneMessage[]
         : createSeedMessages(),
-      callLog: Array.isArray(parsed.callLog) ? parsed.callLog.slice(0, MAX_CALLS) : [],
-      gallery: Array.isArray(parsed.gallery) ? parsed.gallery.slice(0, MAX_GALLERY) : [],
+      callLog: Array.isArray(parsed.callLog) ? parsed.callLog.filter(isRecord).slice(0, MAX_CALLS) as unknown as PhoneCallRecord[] : [],
+      gallery: Array.isArray(parsed.gallery) ? parsed.gallery.filter(isRecord).slice(0, MAX_GALLERY) as unknown as PhonePhoto[] : [],
       socialPosts: Array.isArray(parsed.socialPosts)
-        ? parsed.socialPosts.slice(0, MAX_POSTS)
+        ? parsed.socialPosts.filter(isRecord).slice(0, MAX_POSTS) as unknown as SocialPost[]
         : createSeedPosts(),
     };
   } catch {
@@ -194,14 +224,17 @@ export function loadPhoneData(): PhonePersistData {
 }
 
 export function savePhoneData(data: PhonePersistData): { ok: boolean; trimmed?: boolean } {
-  const safeData: PhonePersistData = {
-    ...data,
-    messages: data.messages.slice(-MAX_MESSAGES),
-    callLog: data.callLog.slice(0, MAX_CALLS),
-    gallery: data.gallery.slice(0, MAX_GALLERY),
-    socialPosts: data.socialPosts.slice(0, MAX_POSTS),
-  };
   try {
+    if (!data || data.version !== 1 || !data.settings) return { ok: false };
+    const safeData: PhonePersistData = {
+      version: 1,
+      settings: sanitizePhoneSettings(data.settings),
+      notes: Array.isArray(data.notes) ? data.notes.filter(isRecord).slice(0, 50) as unknown as PhoneNote[] : [],
+      messages: Array.isArray(data.messages) ? data.messages.filter(isRecord).slice(-MAX_MESSAGES) as unknown as PhoneMessage[] : [],
+      callLog: Array.isArray(data.callLog) ? data.callLog.filter(isRecord).slice(0, MAX_CALLS) as unknown as PhoneCallRecord[] : [],
+      gallery: Array.isArray(data.gallery) ? data.gallery.filter(isRecord).slice(0, MAX_GALLERY) as unknown as PhonePhoto[] : [],
+      socialPosts: Array.isArray(data.socialPosts) ? data.socialPosts.filter(isRecord).slice(0, MAX_POSTS) as unknown as SocialPost[] : [],
+    };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(safeData));
     return { ok: true };
   } catch {
