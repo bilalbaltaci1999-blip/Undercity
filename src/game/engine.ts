@@ -514,6 +514,20 @@ export class UndercityEngine {
         }
       }
       this.emitHud();
+    } catch (err) {
+      // Last-resort startup recovery: don't leave the player trapped behind the loading veil.
+      // Keep all entities and saved progress already created; report the original error for diagnosis.
+      const message = err instanceof Error ? err.message : String(err);
+      this.guard.recordError(`World boot: ${message}`);
+      console.error('UNDERCITY boot recovered after startup error:', err);
+      if (!this.disposed) {
+        this.loadProgress = 100;
+        this.loadStatus = 'Şehir kısmi yüklemeyle açıldı.';
+        this.phase = 'menu';
+        this.renderer.toneMappingExposure = this.baseExposure;
+        this.audio.resetIntroCues();
+        this.emitHud();
+      }
     } finally {
       this.bootRunning = false;
     }
