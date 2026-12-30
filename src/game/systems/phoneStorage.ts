@@ -114,6 +114,80 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function safeText(value: unknown, maxLength: number, fallback = ''): string {
+  return typeof value === 'string' ? value.slice(0, maxLength) : fallback;
+}
+
+function safeTimestamp(value: unknown, fallback = Date.now()): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.min(value, Date.now() + 24 * 60 * 60 * 1000)
+    : fallback;
+}
+
+function sanitizeNotes(value: unknown): PhoneNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isRecord).slice(0, 50).map((note, index) => ({
+    id: safeText(note.id, 100, `note-recovered-${index}`),
+    title: safeText(note.title, 100, 'Not'),
+    body: safeText(note.body, 5000),
+    updatedAt: safeTimestamp(note.updatedAt),
+  }));
+}
+
+function sanitizeMessages(value: unknown): PhoneMessage[] {
+  if (!Array.isArray(value)) return createSeedMessages();
+  return value.filter(isRecord).slice(-MAX_MESSAGES).map((message, index) => ({
+    id: safeText(message.id, 100, `message-recovered-${index}`),
+    contactId: safeText(message.contactId, 100, 'contact-kerem'),
+    sender: message.sender === 'player' || message.sender === 'system' ? message.sender : 'npc',
+    text: safeText(message.text, 2000),
+    timestamp: safeTimestamp(message.timestamp),
+    read: typeof message.read === 'boolean' ? message.read : true,
+  }));
+}
+
+function sanitizeCallLog(value: unknown): PhoneCallRecord[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isRecord).slice(0, MAX_CALLS).map((call, index) => ({
+    id: safeText(call.id, 100, `call-recovered-${index}`),
+    contactId: safeText(call.contactId, 100, 'contact-kerem'),
+    contactName: safeText(call.contactName, 100, 'Bilinmeyen kişi'),
+    direction: call.direction === 'incoming' ? 'incoming' : 'outgoing',
+    durationSec: clampSetting(call.durationSec, 0, 24 * 60 * 60, 0),
+    timestamp: safeTimestamp(call.timestamp),
+  }));
+}
+
+function sanitizeGallery(value: unknown): PhonePhoto[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isRecord)
+    .filter((photo) => typeof photo.dataUrl === 'string' && photo.dataUrl.startsWith('data:image/'))
+    .slice(0, MAX_GALLERY)
+    .map((photo, index) => ({
+      id: safeText(photo.id, 100, `photo-recovered-${index}`),
+      dataUrl: safeText(photo.dataUrl, 3_000_000),
+      caption: safeText(photo.caption, 180),
+      districtName: safeText(photo.districtName, 100, 'Bilinmeyen bölge'),
+      timeOfDayLabel: safeText(photo.timeOfDayLabel, 60, 'Şehir saati'),
+      createdAt: safeTimestamp(photo.createdAt),
+    }));
+}
+
+function sanitizeSocialPosts(value: unknown): SocialPost[] {
+  if (!Array.isArray(value)) return createSeedPosts();
+  return value.filter(isRecord).slice(0, MAX_POSTS).map((post, index) => ({
+    id: safeText(post.id, 100, `post-recovered-${index}`),
+    author: safeText(post.author, 100, 'Şehir sakini'),
+    handle: safeText(post.handle, 80, '@sehir'),
+    district: safeText(post.district, 100, 'UNDERCITY'),
+    text: safeText(post.text, 1000),
+    timestamp: safeTimestamp(post.timestamp),
+    likes: Math.round(clampSetting(post.likes, 0, 1_000_000, 0)),
+    likedByMe: typeof post.likedByMe === 'boolean' ? post.likedByMe : false,
+    isUser: typeof post.isUser === 'boolean' ? post.isUser : undefined,
+  }));
+}
+
 function createSeedMessages(): PhoneMessage[] {
   const now = Date.now();
   return [
@@ -208,15 +282,11 @@ export function loadPhoneData(): PhonePersistData {
     return {
       version: 1,
       settings: sanitizePhoneSettings(parsed.settings),
-      notes: Array.isArray(parsed.notes) ? parsed.notes.filter(isRecord).slice(0, 50) as unknown as PhoneNote[] : [],
-      messages: Array.isArray(parsed.messages)
-        ? parsed.messages.filter(isRecord).slice(-MAX_MESSAGES) as unknown as PhoneMessage[]
-        : createSeedMessages(),
-      callLog: Array.isArray(parsed.callLog) ? parsed.callLog.filter(isRecord).slice(0, MAX_CALLS) as unknown as PhoneCallRecord[] : [],
-      gallery: Array.isArray(parsed.gallery) ? parsed.gallery.filter(isRecord).slice(0, MAX_GALLERY) as unknown as PhonePhoto[] : [],
-      socialPosts: Array.isArray(parsed.socialPosts)
-        ? parsed.socialPosts.filter(isRecord).slice(0, MAX_POSTS) as unknown as SocialPost[]
-        : createSeedPosts(),
+      notes: sanitizeNotes(parsed.notes),
+      messages: sanitizeMessages(parsed.messages),
+      callLog: sanitizeCallLog(parsed.callLog),
+      gallery: sanitizeGallery(parsed.gallery),
+      socialPosts: sanitizeSocialPosts(parsed.socialPosts),
     };
   } catch {
     return createDefaultPhoneData();
@@ -230,11 +300,11 @@ export function savePhoneData(data: PhonePersistData): { ok: boolean; trimmed?: 
     safeData = {
       version: 1,
       settings: sanitizePhoneSettings(data.settings),
-      notes: Array.isArray(data.notes) ? data.notes.filter(isRecord).slice(0, 50) as unknown as PhoneNote[] : [],
-      messages: Array.isArray(data.messages) ? data.messages.filter(isRecord).slice(-MAX_MESSAGES) as unknown as PhoneMessage[] : [],
-      callLog: Array.isArray(data.callLog) ? data.callLog.filter(isRecord).slice(0, MAX_CALLS) as unknown as PhoneCallRecord[] : [],
-      gallery: Array.isArray(data.gallery) ? data.gallery.filter(isRecord).slice(0, MAX_GALLERY) as unknown as PhonePhoto[] : [],
-      socialPosts: Array.isArray(data.socialPosts) ? data.socialPosts.filter(isRecord).slice(0, MAX_POSTS) as unknown as SocialPost[] : [],
+      notes: sanitizeNotes(data.notes),
+      messages: sanitizeMessages(data.messages),
+      callLog: sanitizeCallLog(data.callLog),
+      gallery: sanitizeGallery(data.gallery),
+      socialPosts: sanitizeSocialPosts(data.socialPosts),
     };
     if (!safeData) return { ok: false };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(safeData));
