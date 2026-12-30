@@ -10,6 +10,7 @@ import {
 import { groundHeightAt, roadDeckYAt } from '../world/terrain';
 import { ROAD_SURFACE_OFFSET, WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
+import { MotoRiderTargets, solveLimb } from './riderIK';
 
 const DEFAULT_CHARACTER_GLB_URL = '/models/Meshy_AI_Urban_Royalty_20261229_animate.glb';
 const TARGET_CHARACTER_HEIGHT = 1.88;
@@ -21,6 +22,10 @@ const _qModelInv = new THREE.Quaternion();
 const _vAxis = new THREE.Vector3();
 const _boxScratch = new THREE.Box3();
 const _sizeScratch = new THREE.Vector3();
+const _hipsWorld = new THREE.Vector3();
+const _hipOffset = new THREE.Vector3();
+const _poleScratch = new THREE.Vector3();
+const _footTargetScratch = new THREE.Vector3();
 
 // Meshy Urban Royalty GLB right-foot twist correction in parent shin (+Y) space (~55° inward)
 const RIGHT_FOOT_SHIN_FIX = -0.96;
@@ -105,6 +110,8 @@ export class PlayerController {
   private glbLoadPromise: Promise<boolean> | null = null;
   private shadowDisc: THREE.Mesh | null = null;
   private shadowMat: THREE.MeshBasicMaterial | null = null;
+  private motoRiding = false;
+  private motoFootBlend = 0;
 
   // Customization refs (procedural fallback + GLB tint)
   private jacketMat: THREE.MeshStandardMaterial | null = null;
@@ -126,6 +133,7 @@ export class PlayerController {
   private headBone: THREE.Object3D | null = null;
   private leftArmBone: THREE.Object3D | null = null;
   private leftForeArmBone: THREE.Object3D | null = null;
+  private leftHandBone: THREE.Object3D | null = null;
   private rightArmBone: THREE.Object3D | null = null;
   private rightForeArmBone: THREE.Object3D | null = null;
   private rightHandBone: THREE.Object3D | null = null;
@@ -487,15 +495,18 @@ export class PlayerController {
           const wrapper = new THREE.Group();
           wrapper.add(model);
 
-          // Enable shadows, anisotropy & disable frustum culling on SkinnedMesh
+          // Enable shadows, anisotropy & disable frustum culling; verify real mesh geometry exists
+          let meshCount = 0;
+          let vertexCount = 0;
           model.traverse((child) => {
             if ((child as THREE.Mesh).isMesh) {
               const mesh = child as THREE.Mesh;
+              meshCount++;
+              const posAttr = mesh.geometry?.getAttribute('position');
+              if (posAttr) vertexCount += posAttr.count;
               mesh.castShadow = true;
               mesh.receiveShadow = true;
-              if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
-                mesh.frustumCulled = false;
-              }
+              mesh.frustumCulled = false;
               const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
               for (const mat of mats) {
                 if (!mat) continue;
@@ -516,6 +527,7 @@ export class PlayerController {
                 if (typeof std.envMapIntensity === 'number') {
                   std.envMapIntensity = 0.85;
                 }
+                std.side = THREE.DoubleSide;
                 if (std.color && !this.glbMaterials.includes(std)) {
                   this.glbMaterials.push(std);
                 }
@@ -523,19 +535,37 @@ export class PlayerController {
               }
             }
           });
+          if (meshCount === 0 || vertexCount === 0) {
+            console.warn('[PlayerController] GLB contained no renderable geometry, keeping procedural fallback.');
+            this.disposeObjectTree(model);
+            this.glbLoadPromise = null;
+            resolve(false);
+            return;
+          }
           this.applyAppearance(this.currentAppearance);
 
-          // Normalize height & ground bottom-center flush at y = 0
+          // Normalize height & ground bottom-center flush at y = 0 with strict finite bounds check
           wrapper.updateMatrixWorld(true);
           _boxScratch.setFromObject(model);
           _boxScratch.getSize(_sizeScratch);
-          if (_sizeScratch.y > 0.2 && _sizeScratch.y < 20) {
+          if (
+            Number.isFinite(_sizeScratch.y) &&
+            _sizeScratch.y > 0.4 &&
+            _sizeScratch.y < 12 &&
+            Number.isFinite(_boxScratch.min.y)
+          ) {
             const scale = TARGET_CHARACTER_HEIGHT / _sizeScratch.y;
             this.glbModelScale = scale;
             model.scale.setScalar(scale);
             model.updateMatrixWorld(true);
             _boxScratch.setFromObject(model);
-            model.position.y -= _boxScratch.min.y;
+            if (Number.isFinite(_boxScratch.min.y) && Math.abs(_boxScratch.min.y) < 5) {
+              model.position.y -= _boxScratch.min.y;
+            }
+          } else {
+            this.glbModelScale = 1;
+            model.scale.setScalar(1);
+            model.position.set(0, 0, 0);
           }
 
           // Locate Mixamo-compatible bones (GLTFLoader strips ':' so 'mixamorig:Hips' becomes 'mixamorigHips')
@@ -560,6 +590,7 @@ export class PlayerController {
           this.headBone = findBone('Head');
           this.leftArmBone = findBone('LeftArm');
           this.leftForeArmBone = findBone('LeftForeArm');
+          this.leftHandBone = findBone('LeftHand');
           this.rightArmBone = findBone('RightArm');
           this.rightForeArmBone = findBone('RightForeArm');
           this.leftUpLegBone = findBone('LeftUpLeg');
@@ -577,6 +608,7 @@ export class PlayerController {
             this.headBone,
             this.leftArmBone,
             this.leftForeArmBone,
+            this.leftHandBone,
             this.rightArmBone,
             this.rightForeArmBone,
             this.rightHandBone,
@@ -659,6 +691,7 @@ export class PlayerController {
           this.glbRoot = model;
           this.glbWrapper = wrapper;
           this.group.add(wrapper);
+          // Only swap away from the fallback once the validated GLB is mounted
           this.proceduralRoot.visible = false;
           this.glbReady = true;
           resolve(true);
@@ -666,6 +699,7 @@ export class PlayerController {
         undefined,
         (err) => {
           console.warn('[PlayerController] Could not load GLB character, keeping procedural fallback:', err);
+          this.glbLoadPromise = null; // allow retry on transient mobile network errors
           resolve(false);
         }
       );
@@ -704,6 +738,149 @@ export class PlayerController {
     this.group.visible = v;
   }
 
+  public setMotoRiding(active: boolean): void {
+    if (this.motoRiding === active) return;
+    this.motoRiding = active;
+    this.motoFootBlend = 0;
+    if (this.shadowDisc) {
+      this.shadowDisc.visible = !active;
+    }
+    if (active) {
+      if (this.glbPhoneMesh) this.glbPhoneMesh.visible = false;
+      if (this.phoneMesh) this.phoneMesh.visible = false;
+      this.walkWeight = 0;
+      this.runWeight = 0;
+      this.airBlend = 0;
+      this.landSquash = 0;
+    } else {
+      // Restore upright character transform & clean rest pose immediately upon dismounting
+      this.group.quaternion.identity();
+      this.group.rotation.set(0, this.heading, 0);
+      if (this.glbWrapper) {
+        this.glbWrapper.scale.set(1, 1, 1);
+        this.glbWrapper.rotation.set(0, 0, 0);
+      }
+      if (this.glbRoot) {
+        this.glbRoot.position.x = 0;
+      }
+      for (let i = 0; i < this.restPoses.length; i++) {
+        const rp = this.restPoses[i];
+        rp.bone.position.copy(rp.pos);
+        rp.bone.quaternion.copy(rp.quat);
+      }
+      this.bodyPivot.position.y = 0.94;
+      this.bodyPivot.rotation.set(0, 0, 0);
+      this.headGroup.rotation.set(0, 0, 0);
+      this.leftArmPivot.rotation.set(0, 0, 0);
+      this.rightArmPivot.rotation.set(0, 0, 0);
+      this.leftLegPivot.rotation.set(0, 0, 0);
+      this.rightLegPivot.rotation.set(0, 0, 0);
+      this.syncTransform();
+    }
+  }
+
+  /**
+   * Poses the exact same player character (GLB Urban Royalty or matching procedural fallback)
+   * directly on the motorcycle anchors with analytic two-bone limb IK and dynamic crouch/look.
+   */
+  public updateMotoRide(
+    dt: number,
+    targets: MotoRiderTargets,
+    speedKmh: number,
+    leanAngle: number,
+    steerAngle: number
+  ): void {
+    if (!this.visible || !this.motoRiding) return;
+
+    this.idleTime += dt * 1.8;
+    const speedNorm = THREE.MathUtils.clamp(speedKmh / 140, 0, 1);
+    const footUpTarget = speedKmh > 4 ? 1 : 0;
+    this.motoFootBlend = THREE.MathUtils.damp(this.motoFootBlend, footUpTarget, 7, dt);
+
+    // Track logical coordinates with seat anchor
+    this.x = targets.hips.x;
+    this.y = targets.hips.y;
+    this.z = targets.hips.z;
+
+    if (this.glbReady && this.glbWrapper && this.glbRoot && this.hipsBone) {
+      // Align wrapper upright in bike space (+Z forward, +X rider's left)
+      this.glbWrapper.scale.set(1, 1, 1);
+      this.glbWrapper.rotation.set(0, 0, 0);
+      this.glbRoot.position.x = 0;
+
+      if (this.glbPhoneMesh) this.glbPhoneMesh.visible = false;
+
+      // Clean rest pose before applying sportbike crouch & IK so zero drift accumulates
+      for (let i = 0; i < this.restPoses.length; i++) {
+        const rp = this.restPoses[i];
+        rp.bone.position.copy(rp.pos);
+        rp.bone.quaternion.copy(rp.quat);
+      }
+
+      this.group.position.copy(targets.hips);
+      this.group.quaternion.copy(targets.quat);
+      this.group.updateMatrixWorld(true);
+
+      // Lock hips bone flush onto the motorcycle seat anchor regardless of GLB scale/offset
+      this.hipsBone.getWorldPosition(_hipsWorld);
+      _hipOffset.copy(targets.hips).sub(_hipsWorld);
+      this.group.position.add(_hipOffset);
+
+      // Forward sportbike crouch increasing smoothly at high speed + turn look-ahead
+      const crouch = 0.34 + speedNorm * 0.24 + Math.sin(this.idleTime) * 0.012;
+      this.rotateBoneChar(this.spineBone, 1, 0, 0, crouch * 0.56);
+      this.rotateBoneChar(this.spine1Bone, 1, 0, 0, crouch * 0.44);
+      this.rotateBoneChar(this.headBone, 1, 0, 0, -crouch * 0.72);
+      this.rotateBoneChar(this.headBone, 0, 1, 0, THREE.MathUtils.clamp(steerAngle * 0.42 - leanAngle * 0.35, -0.45, 0.45));
+      this.group.updateMatrixWorld(true);
+
+      // Straighten baked right ankle angle before foot IK
+      if (this.rightFootBone) {
+        this.rightFootBone.quaternion.premultiply(_qRightFootShinFix);
+      }
+
+      // Arms reaching onto clip-on handlebars with elbows bowed slightly out & back
+      if (this.leftArmBone && this.leftForeArmBone && this.leftHandBone) {
+        _poleScratch.set(0.7, -0.4, -0.6).applyQuaternion(targets.quat);
+        solveLimb(this.leftArmBone, this.leftForeArmBone, this.leftHandBone, targets.leftHand, _poleScratch, 1);
+      }
+      if (this.rightArmBone && this.rightForeArmBone && this.rightHandBone) {
+        _poleScratch.set(-0.7, -0.4, -0.6).applyQuaternion(targets.quat);
+        solveLimb(this.rightArmBone, this.rightForeArmBone, this.rightHandBone, targets.rightHand, _poleScratch, 1);
+      }
+
+      // Legs on pegs; left foot smoothly rests on road when stopped (< 4 km/h)
+      if (this.leftUpLegBone && this.leftLegBone && this.leftFootBone) {
+        _footTargetScratch.lerpVectors(targets.leftGround, targets.leftFoot, this.motoFootBlend);
+        _poleScratch.set(0.55, 0.25, 0.85).applyQuaternion(targets.quat);
+        solveLimb(this.leftUpLegBone, this.leftLegBone, this.leftFootBone, _footTargetScratch, _poleScratch, 1);
+      }
+      if (this.rightUpLegBone && this.rightLegBone && this.rightFootBone) {
+        _poleScratch.set(-0.55, 0.25, 0.85).applyQuaternion(targets.quat);
+        solveLimb(this.rightUpLegBone, this.rightLegBone, this.rightFootBone, targets.rightFoot, _poleScratch, 1);
+      }
+    } else {
+      // Same procedural protagonist character (NOT a helmeted swap) seated cleanly on the bike
+      this.group.position.copy(targets.hips);
+      this.group.quaternion.copy(targets.quat);
+      // Offset hips down slightly because bodyPivot.position.y = 0.94
+      this.bodyPivot.position.y = 0.04;
+      const crouch = 0.44 + speedNorm * 0.22;
+      this.bodyPivot.rotation.set(crouch, 0, 0);
+      this.headGroup.rotation.set(-crouch * 0.85, THREE.MathUtils.clamp(steerAngle * 0.35, -0.35, 0.35), 0);
+      if (this.phoneMesh) this.phoneMesh.visible = false;
+
+      // Reach arms forward onto grips
+      this.leftArmPivot.rotation.set(-1.35 + crouch * 0.35, -0.18, -0.12);
+      this.rightArmPivot.rotation.set(-1.35 + crouch * 0.35, 0.18, 0.12);
+
+      // Bend legs onto footpegs (left leg opens slightly down when stopped)
+      const stopDrop = (1 - this.motoFootBlend) * 0.45;
+      this.leftLegPivot.rotation.set(-1.02 + stopDrop, 0, -0.18);
+      this.rightLegPivot.rotation.set(-1.02, 0, 0.18);
+    }
+  }
+
   public setPhoneActive(active: boolean): void {
     this.phoneActive = active;
     if (!active && this.glbPhoneMesh) {
@@ -716,7 +893,7 @@ export class PlayerController {
 
   /** Updates idle breathing/animations gently when gameplay controls are paused (e.g. menu or modal). */
   public updateIdle(dt: number): void {
-    if (!this.visible) return;
+    if (!this.visible || this.motoRiding) return;
     if (this.glbReady) {
       this.speed = THREE.MathUtils.damp(this.speed, 0, 10, dt);
       this.updateGlbAnimation(dt);
@@ -1223,8 +1400,9 @@ export class PlayerController {
   }
 
   public syncTransform(): void {
+    if (this.motoRiding) return;
     this.group.position.set(this.x, this.y, this.z);
-    this.group.rotation.y = this.heading;
+    this.group.rotation.set(0, this.heading, 0);
   }
 
   private disposeObjectTree(root: THREE.Object3D): void {

@@ -12,6 +12,8 @@ export interface RuntimeDiagSnapshot {
   floorRecoveries: number;
   stuckRecoveries: number;
   dprScale: number;
+  autoOptimize: boolean;
+  lowPerfMode: boolean;
   avgFps: number;
   uptimeSec: number;
 }
@@ -23,6 +25,8 @@ export class RuntimeGuard {
   private floorRecoveries = 0;
   private stuckRecoveries = 0;
   private dprScale = 1.0;
+  private autoOptimize = true;
+  private lowPerfMode = false;
   private lowFpsTimer = 0;
   private highFpsTimer = 0;
   private avgFps = 60;
@@ -43,6 +47,22 @@ export class RuntimeGuard {
     };
     window.addEventListener('error', this.onErrorHandler);
     window.addEventListener('unhandledrejection', this.onRejectHandler);
+    this.publishDiag();
+  }
+
+  public setAutoOptimize(enabled: boolean): void {
+    this.autoOptimize = enabled;
+    if (!enabled) {
+      this.resetAdaptiveScale();
+    }
+    this.publishDiag();
+  }
+
+  public resetAdaptiveScale(): void {
+    this.dprScale = 1.0;
+    this.lowPerfMode = false;
+    this.lowFpsTimer = 0;
+    this.highFpsTimer = 0;
     this.publishDiag();
   }
 
@@ -68,32 +88,41 @@ export class RuntimeGuard {
   }
 
   /**
-   * Feeds frame FPS and returns a new recommended DPR scale (0.65..1.0)
-   * when performance shifts materially on mobile/tablet GPUs.
+   * Feeds frame FPS and returns recommended adaptive DPR scale (0.55..1.0)
+   * and lowPerfMode (shedding heavy shadows on struggling low-end phones).
    */
-  public tickPerf(dt: number, fps: number): number | null {
-    // Clamp bad frame deltas (tab suspension, debugger pauses, invalid values) so
-    // a single stalled frame cannot instantly trigger multiple quality changes.
+  public tickPerf(dt: number, fps: number): { dprScale: number; lowPerfMode: boolean } | null {
     const safeDt = Number.isFinite(dt) ? Math.min(0.25, Math.max(0, dt)) : 0;
     this.uptimeSec += safeDt;
     if (Number.isFinite(fps) && fps > 0) {
-      this.avgFps = this.avgFps * 0.92 + fps * 0.08;
+      this.avgFps = this.avgFps * 0.9 + fps * 0.1;
     }
 
+    if (!this.autoOptimize) return null;
+
     let changed = false;
-    if (this.uptimeSec > 4 && this.avgFps < 24 && this.dprScale > 0.65) {
+    if (this.uptimeSec > 2.5 && this.avgFps < 28) {
       this.lowFpsTimer += safeDt;
       this.highFpsTimer = 0;
-      if (this.lowFpsTimer >= 3.5) {
-        this.dprScale = Math.max(0.65, Number((this.dprScale - 0.15).toFixed(2)));
+      if (this.lowFpsTimer >= 1.8) {
+        if (this.dprScale > 0.55) {
+          this.dprScale = Math.max(0.55, Number((this.dprScale - 0.12).toFixed(2)));
+          changed = true;
+        } else if (!this.lowPerfMode && this.avgFps < 22) {
+          this.lowPerfMode = true;
+          changed = true;
+        }
         this.lowFpsTimer = 0;
-        changed = true;
       }
-    } else if (this.avgFps > 52 && this.dprScale < 1.0) {
+    } else if (this.avgFps > 50 && (this.dprScale < 1.0 || this.lowPerfMode)) {
       this.highFpsTimer += safeDt;
       this.lowFpsTimer = 0;
-      if (this.highFpsTimer >= 8.0) {
-        this.dprScale = Math.min(1.0, Number((this.dprScale + 0.1).toFixed(2)));
+      if (this.highFpsTimer >= 5.5) {
+        if (this.lowPerfMode) {
+          this.lowPerfMode = false;
+        } else {
+          this.dprScale = Math.min(1.0, Number((this.dprScale + 0.08).toFixed(2)));
+        }
         this.highFpsTimer = 0;
         changed = true;
       }
@@ -103,13 +132,17 @@ export class RuntimeGuard {
 
     if (changed) {
       this.publishDiag();
-      return this.dprScale;
+      return { dprScale: this.dprScale, lowPerfMode: this.lowPerfMode };
     }
     return null;
   }
 
   public getDprScale(): number {
     return this.dprScale;
+  }
+
+  public isLowPerfMode(): boolean {
+    return this.lowPerfMode;
   }
 
   public getSnapshot(): RuntimeDiagSnapshot {
@@ -120,6 +153,8 @@ export class RuntimeGuard {
       floorRecoveries: this.floorRecoveries,
       stuckRecoveries: this.stuckRecoveries,
       dprScale: this.dprScale,
+      autoOptimize: this.autoOptimize,
+      lowPerfMode: this.lowPerfMode,
       avgFps: Math.round(this.avgFps),
       uptimeSec: Math.round(this.uptimeSec),
     };

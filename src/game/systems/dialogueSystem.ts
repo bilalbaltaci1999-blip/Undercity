@@ -2,6 +2,7 @@ import {
   DialogueChoiceHud,
   DialogueChoiceTone,
   DialogueHudState,
+  DialogueMessage,
   NpcRole,
   VoiceEmotion,
   VoiceRole,
@@ -96,6 +97,9 @@ export class DialogueSystem {
     isEnd: boolean;
   } | null = null;
   private sessionSeq = 0;
+  private msgSeq = 0;
+  private history: DialogueMessage[] = [];
+  private aiReady = true;
 
   public isActive(): boolean {
     return this.activeHud !== null && this.activeHud.active;
@@ -105,8 +109,93 @@ export class DialogueSystem {
     return this.activeCtx?.npcId ?? null;
   }
 
+  public getActiveContext(): DialogueContext | null {
+    return this.activeCtx;
+  }
+
+  public getAttitude(): number {
+    if (!this.activeCtx) return 0;
+    return this.memories.get(this.activeCtx.npcId)?.attitude ?? 0;
+  }
+
+  public getHistory(): DialogueMessage[] {
+    return this.history.map((m) => ({ ...m }));
+  }
+
+  public setAiReady(ready: boolean): void {
+    this.aiReady = ready;
+    if (this.activeHud) {
+      this.activeHud.aiReady = ready;
+    }
+  }
+
   public getHudState(): DialogueHudState | null {
-    return this.activeHud ? { ...this.activeHud, choices: [...this.activeHud.choices] } : null;
+    return this.activeHud
+      ? {
+          ...this.activeHud,
+          choices: [...this.activeHud.choices],
+          history: this.history.map((m) => ({ ...m })),
+        }
+      : null;
+  }
+
+  private pushMessage(speaker: string, isPlayer: boolean, text: string, emotion?: VoiceEmotion): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.history.push({
+      id: `msg_${++this.msgSeq}`,
+      speaker,
+      isPlayer,
+      text: clean,
+      emotion,
+      timestamp: Date.now(),
+    });
+    if (this.history.length > 40) {
+      this.history = this.history.slice(-40);
+    }
+  }
+
+  private buildOpenFollowUpChoices(ctx: DialogueContext): DialogueChoiceDef[] {
+    const byRole: Record<NpcRole, string[]> = {
+      police: [
+        'Bölgede durum nasıl?',
+        'Dikkat etmem gereken yer var mı?',
+        'Bugün olağandışı bir şey oldu mu?',
+      ],
+      shopkeeper: [
+        'İşler nasıl gidiyor?',
+        'Burada en iyi mekan neresi?',
+        'Son zamanlarda ne konuşuluyor?',
+      ],
+      mechanic: [
+        'Motorumu nasıl hızlandırırım?',
+        'Yarış pisti bugün canlı mı?',
+        'En sağlam araç sence hangisi?',
+      ],
+      informant: [
+        'Liman tarafında ne dönüyor?',
+        'Hızlı iş var mı buralarda?',
+        'Kerem ve Selin ne yapıyor?',
+      ],
+      citizen: [
+        'Bu mahallede hayat nasıl?',
+        'Gece gezmek güvenli mi?',
+        'Bana önereceğin bir yer var mı?',
+      ],
+    };
+    const prompts = byRole[ctx.npcRole] ?? byRole.citizen;
+    return prompts.map((text, idx) => ({
+      id: `ai_follow_${idx}_${this.turnCount}`,
+      text,
+      playerLine: text,
+      playerEmotion: 'neutral' as VoiceEmotion,
+      tone: 'continue' as DialogueChoiceTone,
+      nextNodeId: null,
+    }));
+  }
+
+  public getChoiceDef(choiceId: string): DialogueChoiceDef | null {
+    return this.activeChoices.find((c) => c.id === choiceId) ?? null;
   }
 
   private getMemory(npcId: string): NpcMemory {
@@ -786,11 +875,16 @@ export class DialogueSystem {
     this.activeCtx = ctx;
     this.turnCount = 1;
     this.pendingNpcReply = null;
+    this.history = [];
     mem.lastTalkAt = now;
     mem.talkCount++;
 
     const node = this.buildOpeningNode(ctx, mem);
-    this.activeChoices = node.choices;
+    const cleanedOpening = node.choices.filter((c) => c.tone !== 'end').slice(0, 3);
+    const initialChoices =
+      cleanedOpening.length > 0 ? cleanedOpening : this.buildOpenFollowUpChoices(ctx);
+    this.activeChoices = initialChoices;
+    this.pushMessage(ctx.npcName, false, node.text, node.emotion);
 
     this.activeHud = {
       active: true,
@@ -806,7 +900,11 @@ export class DialogueSystem {
       phase: 'npc_speaking',
       voiceStatus: 'loading',
       voiceSource: 'text',
-      choices: this.toChoiceHud(node.choices),
+      choices: this.toChoiceHud(initialChoices),
+      history: this.getHistory(),
+      isThinking: false,
+      chatError: null,
+      aiReady: this.aiReady,
       attitude: mem.attitude,
       turnCount: this.turnCount,
       canClose: true,
@@ -821,7 +919,7 @@ export class DialogueSystem {
         emotion: node.emotion,
         text: node.text,
         isPlayer: false,
-        onDonePhase: node.choices.length > 0 ? 'awaiting_choice' : 'close',
+        onDonePhase: 'awaiting_choice',
       },
     };
   }
@@ -843,45 +941,155 @@ export class DialogueSystem {
     this.turnCount++;
 
     const nextNode = choice.nextNodeId ? this.resolveNextNode(choice.nextNodeId, this.activeCtx) : null;
-    const isEnd = !nextNode || nextNode.choices.length === 0;
+    const isExplicitEnd = choice.tone === 'end';
 
-    if (nextNode) {
-      this.pendingNpcReply = {
-        text: nextNode.text,
-        emotion: nextNode.emotion,
-        nextChoices: nextNode.choices,
-        isEnd,
-      };
-    } else {
+    // Always record the exact text the player clicked so UI & transcript match 1:1
+    this.pushMessage('Sen', true, choice.text, choice.playerEmotion);
+
+    if (isExplicitEnd || !nextNode) {
       this.pendingNpcReply = null;
+      return this.endDialogue('complete');
     }
+
+    // Filter out redundant 'end' choices from scripted follow-ups since header already has a crisp 'Bitir' button
+    const rawNext = nextNode.choices.filter((c) => c.tone !== 'end');
+    const nextChoices =
+      rawNext.length > 0 ? rawNext.slice(0, 3) : this.buildOpenFollowUpChoices(this.activeCtx);
+
+    // Respond immediately as the NPC (eliminates awkward mismatched player TTS delay!)
+    this.activeChoices = nextChoices;
+    this.pendingNpcReply = null;
+    this.pushMessage(this.activeCtx.npcName, false, nextNode.text, nextNode.emotion);
 
     this.activeHud = {
       ...this.activeHud,
-      speaker: 'Sen',
-      speakerIsPlayer: true,
-      emotion: choice.playerEmotion,
-      text: choice.playerLine,
-      phase: 'player_speaking',
+      speaker: this.activeCtx.npcName,
+      speakerIsPlayer: false,
+      emotion: nextNode.emotion,
+      text: nextNode.text,
+      phase: 'npc_speaking',
       voiceStatus: 'loading',
+      isThinking: false,
+      chatError: null,
       attitude: mem.attitude,
       turnCount: this.turnCount,
-      choices: [],
+      choices: this.toChoiceHud(nextChoices),
+      history: this.getHistory(),
     };
 
     return {
       hud: this.getHudState(),
       effect: choice.effect,
       speak: {
-        speaker: 'Sen',
-        role: 'protagonist',
-        emotion: choice.playerEmotion,
-        text: choice.playerLine,
-        isPlayer: true,
-        onDonePhase: nextNode ? 'npc_reply' : 'close',
-        pendingNpcNode: this.pendingNpcReply ?? undefined,
+        speaker: this.activeCtx.npcName,
+        role: this.activeCtx.npcVoiceRole,
+        emotion: nextNode.emotion,
+        text: nextNode.text,
+        isPlayer: false,
+        onDonePhase: 'awaiting_choice',
       },
     };
+  }
+
+  public beginPlayerQuestion(questionText: string): DialogueActionResult | null {
+    if (!this.activeCtx || !this.activeHud) return null;
+    const clean = questionText.trim().slice(0, 500);
+    if (!clean) return null;
+
+    this.turnCount++;
+    this.pendingNpcReply = null;
+    this.pushMessage('Sen', true, clean, 'neutral');
+
+    this.activeHud = {
+      ...this.activeHud,
+      speaker: 'Sen',
+      speakerIsPlayer: true,
+      emotion: 'neutral',
+      text: clean,
+      phase: 'npc_thinking',
+      voiceStatus: 'idle',
+      isThinking: true,
+      chatError: null,
+      turnCount: this.turnCount,
+      choices: [],
+      history: this.getHistory(),
+    };
+
+    return { hud: this.getHudState() };
+  }
+
+  public applyAiReply(
+    reply: string,
+    emotion: VoiceEmotion,
+    attitudeDelta: number,
+    suggestedQuestions: string[]
+  ): DialogueActionResult | null {
+    if (!this.activeCtx || !this.activeHud) return null;
+    const mem = this.getMemory(this.activeCtx.npcId);
+    if (attitudeDelta !== 0) {
+      mem.attitude = Math.max(-2, Math.min(2, mem.attitude + attitudeDelta));
+    }
+
+    const cleanSuggested = suggestedQuestions
+      .map((q) => q.trim())
+      .filter((q) => q.length >= 3)
+      .slice(0, 3);
+
+    const choices: DialogueChoiceDef[] = cleanSuggested.map((q, idx) => ({
+      id: `ai_sugg_${this.turnCount}_${idx}`,
+      text: q,
+      playerLine: q,
+      playerEmotion: 'neutral',
+      tone: 'continue',
+      nextNodeId: null,
+    }));
+
+    this.activeChoices = choices;
+    this.pushMessage(this.activeCtx.npcName, false, reply, emotion);
+
+    this.activeHud = {
+      ...this.activeHud,
+      speaker: this.activeCtx.npcName,
+      speakerIsPlayer: false,
+      emotion,
+      text: reply,
+      phase: 'npc_speaking',
+      voiceStatus: 'loading',
+      isThinking: false,
+      chatError: null,
+      aiReady: true,
+      attitude: mem.attitude,
+      choices: this.toChoiceHud(choices),
+      history: this.getHistory(),
+    };
+
+    return {
+      hud: this.getHudState(),
+      speak: {
+        speaker: this.activeCtx.npcName,
+        role: this.activeCtx.npcVoiceRole,
+        emotion,
+        text: reply,
+        isPlayer: false,
+        onDonePhase: 'awaiting_choice',
+      },
+    };
+  }
+
+  public applyAiError(message: string): DialogueActionResult | null {
+    if (!this.activeCtx || !this.activeHud) return null;
+    const fallbackChoices = this.buildOpenFollowUpChoices(this.activeCtx);
+    this.activeChoices = fallbackChoices;
+    this.activeHud = {
+      ...this.activeHud,
+      phase: 'awaiting_choice',
+      voiceStatus: 'idle',
+      isThinking: false,
+      chatError: message,
+      choices: this.toChoiceHud(fallbackChoices),
+      history: this.getHistory(),
+    };
+    return { hud: this.getHudState() };
   }
 
   public advanceAfterPlayerSpeech(): DialogueActionResult | null {
@@ -893,6 +1101,7 @@ export class DialogueSystem {
     }
 
     this.activeChoices = reply.nextChoices;
+    this.pushMessage(this.activeCtx.npcName, false, reply.text, reply.emotion);
     this.activeHud = {
       ...this.activeHud,
       speaker: this.activeCtx.npcName,
@@ -901,7 +1110,9 @@ export class DialogueSystem {
       text: reply.text,
       phase: reply.isEnd ? 'ending' : 'npc_speaking',
       voiceStatus: 'loading',
+      isThinking: false,
       choices: this.toChoiceHud(reply.nextChoices),
+      history: this.getHistory(),
     };
 
     return {
@@ -920,8 +1131,17 @@ export class DialogueSystem {
   public markSpeechFinished(): DialogueActionResult | null {
     if (!this.activeHud) return null;
     if (this.activeHud.phase === 'npc_speaking') {
-      if (this.activeChoices.length === 0) {
-        return this.endDialogue('complete');
+      if (this.activeChoices.length === 0 && this.activeCtx) {
+        const follow = this.buildOpenFollowUpChoices(this.activeCtx);
+        this.activeChoices = follow;
+        this.activeHud = {
+          ...this.activeHud,
+          phase: 'awaiting_choice',
+          voiceStatus: 'idle',
+          choices: this.toChoiceHud(follow),
+          history: this.getHistory(),
+        };
+        return { hud: this.getHudState() };
       }
       this.activeHud = {
         ...this.activeHud,
@@ -954,6 +1174,7 @@ export class DialogueSystem {
     this.activeChoices = [];
     this.pendingNpcReply = null;
     this.activeHud = null;
+    this.history = [];
     return { hud: null, endedReason: reason };
   }
 

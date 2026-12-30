@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, MessageSquare, Volume2, VolumeX, X } from 'lucide-react';
-import { DialogueChoiceTone, DialogueHudState, VoiceEmotion } from '../game/types';
+import { History, Loader2, Volume2, VolumeX, X } from 'lucide-react';
+import { DialogueHudState } from '../game/types';
 
 interface DialogueModalProps {
   dialogue: DialogueHudState;
@@ -12,30 +12,6 @@ interface DialogueModalProps {
   onClose: () => void;
 }
 
-const EMOTION_LABELS: Record<VoiceEmotion, { label: string; color: string }> = {
-  neutral: { label: 'Sakin', color: 'text-zinc-300 border-white/15 bg-white/5' },
-  calm: { label: 'Rahat', color: 'text-sky-300 border-sky-400/35 bg-sky-500/10' },
-  happy: { label: 'Neşeli', color: 'text-emerald-300 border-emerald-400/35 bg-emerald-500/10' },
-  excited: { label: 'Heyecanlı', color: 'text-amber-300 border-amber-400/35 bg-amber-500/10' },
-  angry: { label: 'Gergin', color: 'text-red-300 border-red-400/40 bg-red-500/15' },
-  surprised: { label: 'Şaşkın', color: 'text-fuchsia-300 border-fuchsia-400/35 bg-fuchsia-500/10' },
-  fear: { label: 'Tedirgin', color: 'text-orange-300 border-orange-400/35 bg-orange-500/10' },
-  sad: { label: 'Üzgün', color: 'text-indigo-300 border-indigo-400/35 bg-indigo-500/10' },
-  serious: { label: 'Ciddi', color: 'text-amber-200 border-amber-300/35 bg-amber-500/10' },
-  sarcastic: { label: 'Alaycı', color: 'text-violet-300 border-violet-400/35 bg-violet-500/10' },
-};
-
-const TONE_BADGE: Record<DialogueChoiceTone, { label: string; className: string }> = {
-  friendly: { label: 'Dostça', className: 'text-emerald-300 border-emerald-400/30 bg-emerald-500/10' },
-  neutral: { label: 'Tarafsız', className: 'text-zinc-300 border-white/15 bg-white/5' },
-  tough: { label: 'Sert', className: 'text-red-300 border-red-400/35 bg-red-500/15' },
-  funny: { label: 'Espri', className: 'text-amber-300 border-amber-400/30 bg-amber-500/10' },
-  continue: { label: 'Devam', className: 'text-sky-300 border-sky-400/30 bg-sky-500/10' },
-  end: { label: 'Bitir', className: 'text-zinc-400 border-white/15 bg-white/5' },
-};
-
-const ATTITUDE_DOTS = [-2, -1, 0, 1, 2];
-
 export function DialogueModal({
   dialogue,
   voiceEnabled,
@@ -46,35 +22,65 @@ export function DialogueModal({
   onClose,
 }: DialogueModalProps) {
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [showHistory, setShowHistory] = useState(false);
+
   const lastPadAtRef = useRef(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const canChoose =
-    dialogue.choices.length > 0 &&
-    (dialogue.phase === 'awaiting_choice' || dialogue.phase === 'npc_speaking');
+  const isThinking = Boolean(dialogue.isThinking || dialogue.phase === 'npc_thinking');
+  const isSpeaking = dialogue.voiceStatus === 'speaking';
+  const isLoadingVoice = dialogue.voiceStatus === 'loading' && voiceEnabled && !muted && !isThinking;
+  const quickChoices = dialogue.choices.slice(0, 3);
+  const canChoose = !isThinking && quickChoices.length > 0;
 
-  // Reset highlighted choice whenever a new dialogue node arrives
+  const messages = dialogue.history?.length
+    ? dialogue.history
+    : [
+        {
+          id: 'current',
+          speaker: dialogue.speaker,
+          isPlayer: dialogue.speakerIsPlayer,
+          text: dialogue.text,
+          emotion: dialogue.emotion,
+          timestamp: 0,
+        },
+      ];
+
+  const lastNpcMsg = [...messages].reverse().find((m) => !m.isPlayer) ?? messages[messages.length - 1];
+  const lastPlayerMsg = [...messages].reverse().find((m) => m.isPlayer) ?? null;
+
   useEffect(() => {
     setSelectedIdx(0);
-  }, [dialogue.npcId, dialogue.turnCount, dialogue.phase]);
+  }, [dialogue.npcId, dialogue.turnCount]);
 
-  // Keyboard shortcuts: 1-4 quick reply, arrows move highlight, Enter confirms, Escape closes
+  useEffect(() => {
+    setShowHistory(false);
+  }, [dialogue.npcId]);
+
+  useEffect(() => {
+    if (!showHistory) return;
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+  }, [showHistory, messages.length, isThinking]);
+
+  // Keyboard shortcuts: 1-3 select choice, arrows navigate, Enter confirms, Escape closes
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) {
-        return;
-      }
       if (e.code === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (showHistory) {
+          setShowHistory(false);
+          return;
+        }
         onClose();
         return;
       }
+
       if (!canChoose) return;
 
-      if (e.key >= '1' && e.key <= '4') {
+      if (e.key >= '1' && e.key <= '3') {
         const idx = parseInt(e.key, 10) - 1;
-        const choice = dialogue.choices[idx];
+        const choice = quickChoices[idx];
         if (choice) {
           e.preventDefault();
           e.stopPropagation();
@@ -82,44 +88,43 @@ export function DialogueModal({
         }
         return;
       }
-      if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIdx((i) => (i - 1 + dialogue.choices.length) % dialogue.choices.length);
-      } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        setSelectedIdx((i) => (i - 1 + quickChoices.length) % quickChoices.length);
+      } else if (e.code === 'ArrowRight' || e.code === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIdx((i) => (i + 1) % dialogue.choices.length);
+        setSelectedIdx((i) => (i + 1) % quickChoices.length);
       } else if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
-        const choice = dialogue.choices[selectedIdx];
+        const choice = quickChoices[selectedIdx];
         if (choice) onSelectChoice(choice.id);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [canChoose, dialogue.choices, selectedIdx, onSelectChoice, onClose]);
+  }, [canChoose, quickChoices, selectedIdx, showHistory, onSelectChoice, onClose]);
 
-  // Optional lightweight gamepad navigation while dialogue is open
+  // Lightweight gamepad support
   useEffect(() => {
     if (!canChoose || typeof navigator === 'undefined' || !navigator.getGamepads) return;
     const timer = window.setInterval(() => {
       const now = performance.now();
       if (now - lastPadAtRef.current < 210) return;
-      const pads = navigator.getGamepads();
-      const pad = pads[0];
+      const pad = navigator.getGamepads()[0];
       if (!pad) return;
-      const up = pad.buttons[12]?.pressed || pad.axes[1] < -0.65;
-      const down = pad.buttons[13]?.pressed || pad.axes[1] > 0.65;
+      const prev = pad.buttons[14]?.pressed || pad.buttons[12]?.pressed || pad.axes[0] < -0.65;
+      const next = pad.buttons[15]?.pressed || pad.buttons[13]?.pressed || pad.axes[0] > 0.65;
       const confirm = pad.buttons[0]?.pressed;
       const cancel = pad.buttons[1]?.pressed;
-      if (up) {
+      if (prev) {
         lastPadAtRef.current = now;
-        setSelectedIdx((i) => (i - 1 + dialogue.choices.length) % dialogue.choices.length);
-      } else if (down) {
+        setSelectedIdx((i) => (i - 1 + quickChoices.length) % quickChoices.length);
+      } else if (next) {
         lastPadAtRef.current = now;
-        setSelectedIdx((i) => (i + 1) % dialogue.choices.length);
+        setSelectedIdx((i) => (i + 1) % quickChoices.length);
       } else if (confirm) {
         lastPadAtRef.current = now;
-        const choice = dialogue.choices[selectedIdx];
+        const choice = quickChoices[selectedIdx];
         if (choice) onSelectChoice(choice.id);
       } else if (cancel) {
         lastPadAtRef.current = now;
@@ -127,115 +132,81 @@ export function DialogueModal({
       }
     }, 60);
     return () => window.clearInterval(timer);
-  }, [canChoose, dialogue.choices, selectedIdx, onSelectChoice, onClose]);
-
-  const emo = EMOTION_LABELS[dialogue.emotion] ?? EMOTION_LABELS.neutral;
-  const isSpeaking = dialogue.voiceStatus === 'speaking';
-  const isLoading = dialogue.voiceStatus === 'loading' && voiceEnabled && !muted;
-  const showLine = subtitlesEnabled || dialogue.speakerIsPlayer || canChoose || !voiceEnabled || muted;
+  }, [canChoose, quickChoices, selectedIdx, onSelectChoice, onClose]);
 
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex justify-center px-3 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
+      className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex justify-center px-3 sm:px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
       role="dialog"
       aria-label={`${dialogue.npcName} ile diyalog`}
     >
-      <div className="pointer-events-auto w-full max-w-3xl rounded-xl bg-gradient-to-t from-[#090b10]/96 via-[#10141c]/94 to-[#121722]/90 backdrop-blur-md border border-white/15 shadow-[0_18px_55px_rgba(0,0,0,0.65)] overflow-hidden transition-all duration-200">
-        {/* Accent top bar */}
+      <div className="pointer-events-auto w-full max-w-2xl rounded-2xl bg-[#0c0f16]/88 backdrop-blur-lg border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.6)] overflow-hidden">
+        {/* Thin top accent */}
         <div
           className={`h-[2px] w-full transition-colors duration-300 ${
-            dialogue.speakerIsPlayer
-              ? 'bg-gradient-to-r from-sky-500/20 via-sky-400 to-sky-500/20'
-              : dialogue.emotion === 'angry'
-                ? 'bg-gradient-to-r from-red-600/20 via-red-500 to-red-600/20'
-                : 'bg-gradient-to-r from-amber-500/20 via-amber-400 to-red-500/30'
+            isThinking
+              ? 'bg-gradient-to-r from-amber-500/25 via-amber-400 to-amber-500/25 animate-pulse'
+              : isSpeaking
+                ? 'bg-gradient-to-r from-transparent via-amber-400/90 to-transparent'
+                : 'bg-gradient-to-r from-transparent via-white/25 to-transparent'
           }`}
         />
 
         <div className="px-4 sm:px-5 pt-3 pb-3.5 space-y-2.5">
-          {/* Header: NPC identity, role, emotion, attitude, voice indicator & controls */}
-          <div className="flex items-start justify-between gap-2.5">
-            <div className="min-w-0 flex items-center gap-2.5">
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
-                  dialogue.speakerIsPlayer
-                    ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
-                    : 'bg-amber-500/15 border-amber-400/35 text-amber-300'
-                }`}
-              >
-                <MessageSquare className="w-4 h-4" />
-              </div>
+          {/* Minimal header */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-display text-[15px] font-bold tracking-wide text-amber-300 truncate">
+                {dialogue.npcName}
+              </span>
+              <span className="text-[11px] text-zinc-400 truncate">
+                {dialogue.npcRoleLabel}
+              </span>
 
-              <div className="min-w-0">
-                <div className="flex items-center flex-wrap gap-1.5">
-                  <span
-                    className={`font-display text-sm sm:text-[15px] font-bold tracking-wide truncate ${
-                      dialogue.speakerIsPlayer ? 'text-sky-300' : 'text-amber-300'
-                    }`}
-                  >
-                    {dialogue.speakerIsPlayer ? 'Sen' : dialogue.npcName}
-                  </span>
-                  {!dialogue.speakerIsPlayer && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded border border-white/15 bg-white/5 text-zinc-300">
-                      {dialogue.npcRoleLabel}
-                    </span>
-                  )}
-                  <span className={`px-1.5 py-0.5 text-[10px] font-medium rounded border ${emo.color}`}>
-                    {emo.label}
-                  </span>
-                </div>
-
-                {/* Status line + relationship dots */}
-                <div className="flex items-center gap-2 mt-0.5 text-[10px] text-zinc-400">
-                  <span className="truncate">{dialogue.districtName}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="flex items-center gap-0.5" title="NPC Tutumu">
-                    {ATTITUDE_DOTS.map((step) => (
-                      <span
-                        key={step}
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          step <= dialogue.attitude
-                            ? dialogue.attitude < 0
-                              ? 'bg-red-400'
-                              : dialogue.attitude > 0
-                                ? 'bg-emerald-400'
-                                : 'bg-amber-300'
-                            : 'bg-white/15'
-                        }`}
-                      />
-                    ))}
-                  </span>
-
-                  {/* Live speech state */}
-                  {isLoading && (
-                    <span className="inline-flex items-center gap-1 text-amber-300">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      <span>Ses hazırlanıyor</span>
-                    </span>
-                  )}
-                  {!isLoading && isSpeaking && (
-                    <span className="inline-flex items-center gap-1 text-emerald-300">
-                      <span className="inline-flex items-end gap-[2px] h-2.5">
-                        <span className="w-[2px] h-2 bg-emerald-400 rounded-full animate-pulse" />
-                        <span className="w-[2px] h-2.5 bg-emerald-300 rounded-full animate-bounce" />
-                        <span className="w-[2px] h-1.5 bg-emerald-400 rounded-full animate-pulse" />
-                      </span>
-                      <span>
-                        {dialogue.voiceSource === 'gemini' ? 'Türkçe Dublaj' : 'Konuşuyor'}
-                      </span>
-                    </span>
-                  )}
-                </div>
-              </div>
+              {isThinking && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-amber-200/90 ml-1 shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Düşünüyor
+                </span>
+              )}
+              {!isThinking && isLoadingVoice && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 ml-1 shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Ses
+                </span>
+              )}
+              {!isThinking && !isLoadingVoice && isSpeaking && (
+                <span className="inline-flex items-end gap-[2px] h-2.5 ml-1 shrink-0" aria-label="Konuşuyor">
+                  <span className="w-[2px] h-1.5 bg-amber-300 rounded-full animate-pulse" />
+                  <span className="w-[2px] h-2.5 bg-amber-200 rounded-full animate-bounce" />
+                  <span className="w-[2px] h-1.5 bg-amber-300 rounded-full animate-pulse" />
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
+              {messages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHistory((v) => !v)}
+                  title={showHistory ? 'Geçmişi Gizle' : 'Geçmiş'}
+                  aria-label="Konuşma Geçmişi"
+                  className={`h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    showHistory
+                      ? 'bg-white/15 text-white'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/10'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span className="font-mono-num">{messages.length}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleVoice}
-                title={voiceEnabled && !muted ? 'Dublajı Kapat' : 'Dublajı Aç'}
-                aria-label={voiceEnabled && !muted ? 'Dublajı Kapat' : 'Dublajı Aç'}
-                className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-zinc-300 cursor-pointer"
+                title={voiceEnabled && !muted ? 'Sesi Kapat' : 'Sesi Aç'}
+                aria-label={voiceEnabled && !muted ? 'Sesi Kapat' : 'Sesi Aç'}
+                className="w-7 h-7 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
               >
                 {voiceEnabled && !muted ? (
                   <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
@@ -246,30 +217,81 @@ export function DialogueModal({
               <button
                 type="button"
                 onClick={onClose}
-                title="Konuşmayı Bitir (Esc)"
+                title="Kapat (Esc)"
                 aria-label="Konuşmayı Bitir"
-                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-red-600/80 border border-white/10 flex items-center gap-1 text-[11px] font-medium text-zinc-200 hover:text-white cursor-pointer transition-colors"
+                className="w-7 h-7 rounded-lg text-zinc-400 hover:text-white hover:bg-[#E53945]/85 flex items-center justify-center cursor-pointer transition-colors"
               >
-                <X className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Kapat</span>
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Active spoken subtitle line */}
-          {showLine && (
-            <div className="rounded-lg bg-black/35 border border-white/10 px-3.5 py-2.5">
-              <p className="text-[13px] sm:text-[15px] leading-relaxed font-medium text-zinc-100 break-words">
-                “{dialogue.text}”
-              </p>
+          {/* Speech content */}
+          {showHistory ? (
+            <div
+              ref={scrollRef}
+              className="max-h-[30vh] sm:max-h-[210px] overflow-y-auto space-y-2 pr-1 pt-0.5 scroll-smooth"
+            >
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${msg.isPlayer ? 'items-end' : 'items-start'}`}
+                >
+                  <div
+                    className={`max-w-[88%] rounded-xl px-3 py-2 text-[13px] leading-relaxed break-words ${
+                      msg.isPlayer
+                        ? 'bg-white/12 text-zinc-100 rounded-tr-sm'
+                        : 'bg-black/35 border border-white/10 text-zinc-50 rounded-tl-sm'
+                    }`}
+                  >
+                    <span
+                      className={`block text-[10px] font-semibold mb-0.5 ${
+                        msg.isPlayer ? 'text-sky-300' : 'text-amber-300'
+                      }`}
+                    >
+                      {msg.isPlayer ? 'Sen' : dialogue.npcName}
+                    </span>
+                    {msg.text}
+                  </div>
+                </div>
+              ))}
+              {isThinking && (
+                <div className="flex items-center gap-2 text-xs text-zinc-400 px-1 py-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                  <span>Cevaplıyor...</span>
+                </div>
+              )}
             </div>
+          ) : (
+            (subtitlesEnabled || isThinking || !voiceEnabled || muted) && (
+              <div className="space-y-1">
+                {lastPlayerMsg && (
+                  <p className="text-[11.5px] text-zinc-400 truncate">
+                    <span className="text-sky-300/90 font-medium">Sen:</span> {lastPlayerMsg.text}
+                  </p>
+                )}
+                {isThinking ? (
+                  <div className="flex items-center gap-2 text-[13.5px] text-zinc-300 py-0.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                    <span>Cevaplıyor...</span>
+                  </div>
+                ) : (
+                  <p className="text-[14px] sm:text-[15.5px] leading-relaxed text-zinc-50 font-normal break-words">
+                    “{lastNpcMsg?.text || dialogue.text}”
+                  </p>
+                )}
+              </div>
+            )
           )}
 
-          {/* Reply options */}
-          {canChoose ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
-              {dialogue.choices.map((choice, idx) => {
-                const badge = TONE_BADGE[choice.tone] ?? TONE_BADGE.neutral;
+          {dialogue.chatError && (
+            <p className="text-[11.5px] text-red-300/90 leading-snug">{dialogue.chatError}</p>
+          )}
+
+          {/* Ready-made on-screen choices only */}
+          {canChoose && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {quickChoices.map((choice, idx) => {
                 const active = idx === selectedIdx;
                 return (
                   <button
@@ -277,43 +299,19 @@ export function DialogueModal({
                     type="button"
                     onMouseEnter={() => setSelectedIdx(idx)}
                     onClick={() => onSelectChoice(choice.id)}
-                    className={`group min-h-[44px] w-full text-left px-3 py-2 rounded-lg border flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-[0.99] ${
+                    className={`px-3 py-1.5 rounded-lg text-[12px] sm:text-[12.5px] leading-snug border transition-all cursor-pointer active:scale-[0.98] text-left ${
                       active
-                        ? 'bg-red-600/20 border-red-400/75 text-white shadow-[0_0_0_1px_rgba(248,113,113,0.2)]'
-                        : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-zinc-200'
+                        ? 'bg-white/16 border-white/30 text-white'
+                        : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-zinc-200'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`w-5 h-5 rounded text-[11px] font-mono-num font-bold flex items-center justify-center shrink-0 ${
-                          active
-                            ? 'bg-red-500 text-white'
-                            : 'bg-white/10 text-zinc-300 group-hover:bg-white/20'
-                        }`}
-                      >
-                        {idx + 1}
-                      </span>
-                      <span className="text-xs sm:text-[13px] font-medium leading-snug line-clamp-2">
-                        {choice.text}
-                      </span>
-                    </div>
-                    <span
-                      className={`px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider rounded border shrink-0 ${badge.className}`}
-                    >
-                      {badge.label}
+                    <span className="hidden sm:inline font-mono-num text-[10px] text-zinc-400 mr-1.5">
+                      {idx + 1}
                     </span>
+                    {choice.text}
                   </button>
                 );
               })}
-            </div>
-          ) : (
-            <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-0.5 px-0.5">
-              <span>
-                {dialogue.phase === 'player_speaking'
-                  ? 'Yanıtın seslendiriliyor...'
-                  : 'Diyalog devam ediyor...'}
-              </span>
-              <span className="hidden sm:inline font-mono-num text-zinc-500">ESC · Çık</span>
             </div>
           )}
         </div>

@@ -114,7 +114,7 @@ function isRateLimited(ip) {
 }
 function sanitizeText(raw) {
   if (typeof raw !== "string") return "";
-  return raw.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, 360);
+  return raw.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, 800);
 }
 function withTimeout(promise, ms) {
   return new Promise((resolve, reject) => {
@@ -134,7 +134,7 @@ function withTimeout(promise, ms) {
 async function startServer() {
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "8kb" }));
+  app.use(express.json({ limit: "12kb" }));
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, ttsConfigured: Boolean(audioAi) });
   });
@@ -170,7 +170,7 @@ async function startServer() {
       res.send(cached);
       return;
     }
-    const style = `${ROLE_STYLE[role] || ROLE_STYLE.citizen_m}. Emotion: ${EMOTION_STYLE[emotion] || EMOTION_STYLE.neutral}. Speak strictly in natural Istanbul Turkish with crisp pronunciation and realistic pauses.`;
+    const style = `${ROLE_STYLE[role] || ROLE_STYLE.citizen_m}. Emotion: ${EMOTION_STYLE[emotion] || EMOTION_STYLE.neutral}. Speak strictly in natural Istanbul Turkish with crisp pronunciation and realistic pauses. Read the entire text completely from start to finish without omitting or cutting off any word.`;
     try {
       const interaction = await withTimeout(
         audioAi.interactions.create({
@@ -188,7 +188,7 @@ async function startServer() {
           },
           store: false
         }),
-        1e4
+        15e3
       );
       const base64Audio = interaction?.output_audio?.data;
       if (!base64Audio || typeof base64Audio !== "string") {

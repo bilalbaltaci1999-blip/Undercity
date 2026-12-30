@@ -522,11 +522,6 @@ export function PhoneModal({
                   })}
                 </div>
 
-                {/* Compact Home Footer Hint */}
-                <div className="flex items-center justify-between text-[9px] text-zinc-400 px-1">
-                  <span>UC-OS</span>
-                  <span>{hud.radioPlaying ? 'Radyo Açık' : 'P / ESC'}</span>
-                </div>
               </div>
             )}
 

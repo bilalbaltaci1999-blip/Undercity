@@ -16,6 +16,7 @@ interface TrafficCar {
   a: number;
   b: number;
   t: number; // 0..1 along segment
+  segWidth: number;
   speed: number;
   baseSpeed: number;
   x: number;
@@ -47,6 +48,7 @@ interface Pedestrian {
   a: number;
   b: number;
   t: number;
+  segWidth: number;
   side: 1 | -1;
   speed: number;
   anim: number;
@@ -56,6 +58,7 @@ interface Pedestrian {
   heading: number;
   state: 'walk' | 'pause' | 'react' | 'talk';
   stateTimer: number;
+  reactCooldown: number;
   name: string;
   role: NpcRole;
   voiceRole: VoiceRole;
@@ -185,9 +188,9 @@ export class LivingCitySystem {
   private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly headMat = new THREE.MeshBasicMaterial({ color: 0xfff6d1 });
   private lastHeadNight = true;
-  private readonly glassMat = new THREE.MeshStandardMaterial({ color: 0x101822, roughness: 0.12, metalness: 0.88 });
+  private readonly glassMat = new THREE.MeshStandardMaterial({ color: 0x101822, roughness: 0.1, metalness: 0.9, envMapIntensity: 1.5 });
   private readonly trimMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.65, metalness: 0.35 });
-  private readonly chromeMat = new THREE.MeshStandardMaterial({ color: 0xc8d0da, roughness: 0.22, metalness: 0.88 });
+  private readonly chromeMat = new THREE.MeshStandardMaterial({ color: 0xc8d0da, roughness: 0.2, metalness: 0.9, envMapIntensity: 1.35 });
   private readonly tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.05 });
   private readonly rimMat = new THREE.MeshStandardMaterial({ color: 0xaeb5be, roughness: 0.28, metalness: 0.85 });
   private readonly eyeMat = new THREE.MeshBasicMaterial({ color: 0x14161a });
@@ -218,7 +221,17 @@ export class LivingCitySystem {
     return m;
   }
 
+  private readonly segWidthMap = new Map<string, number>();
+
+  private getSegKey(a: number, b: number): string {
+    return a < b ? `${a}_${b}` : `${b}_${a}`;
+  }
+
   constructor(private readonly roads: RoadNetwork, scene: THREE.Scene) {
+    for (let i = 0; i < roads.segments.length; i++) {
+      const s = roads.segments[i];
+      this.segWidthMap.set(this.getSegKey(s.a, s.b), s.width);
+    }
     this.wheelGeo.rotateZ(Math.PI * 0.5);
     this.wheelRimGeo.rotateZ(Math.PI * 0.5);
     this.busWheelGeo.rotateZ(Math.PI * 0.5);
@@ -292,31 +305,174 @@ export class LivingCitySystem {
       const p = this.npcs.pop()!;
       this.group.remove(p.group);
     }
+
+    // Ensure the first batch of NPCs spawns right in sight along nearby sidewalks (diverse roles)
+    const starterRoles: NpcRole[] = ['citizen', 'shopkeeper', 'mechanic', 'police', 'informant', 'citizen'];
+    let nearCount = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      if (Math.hypot(this.npcs[i].x - focusX, this.npcs[i].z - focusZ) < 58) nearCount++;
+    }
+    const desiredNear = Math.min(8, Math.max(4, Math.floor(targetNpcs * 0.45)));
     while (this.npcs.length < targetNpcs) {
-      this.spawnNpc(focusX, focusZ);
+      const preferNear = nearCount < desiredNear;
+      const forcedRole = preferNear ? starterRoles[nearCount % starterRoles.length] : undefined;
+      this.spawnNpc(focusX, focusZ, preferNear, forcedRole);
+      if (preferNear) nearCount++;
     }
   }
 
-  private pickNearbyNode(fx: number, fz: number, maxDist: number): number {
-    const candidates: number[] = [];
+  /** Pulls distant NPCs into visible sidewalks around focusX/focusZ (called on boot & teleport). */
+  public ensureNearbyNpcs(focusX: number, focusZ: number, minNearby = 6, world?: WorldManager): void {
+    if (this.npcs.length === 0) return;
+    const target = Math.min(minNearby, this.npcs.length);
+    let nearby = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      if (Math.hypot(this.npcs[i].x - focusX, this.npcs[i].z - focusZ) < 55) nearby++;
+    }
+    if (nearby >= target) return;
+
+    const candidates = this.npcs
+      .filter((p) => p.id !== this.activeDialogueNpcId && Math.hypot(p.x - focusX, p.z - focusZ) >= 55)
+      .sort((a, b) => Math.hypot(b.x - focusX, b.z - focusZ) - Math.hypot(a.x - focusX, a.z - focusZ));
+
+    const spots = this.findNearbySidewalkSpots(focusX, focusZ, 10, 46, target - nearby);
+    for (let i = 0; i < candidates.length && nearby < target; i++) {
+      const p = candidates[i];
+      const spot = spots[i % Math.max(1, spots.length)];
+      if (!spot) break;
+      p.a = spot.a;
+      p.b = spot.b;
+      p.t = spot.t;
+      p.side = spot.side;
+      p.segWidth = this.findSegmentWidth(p.a, p.b);
+      p.state = i % 3 === 0 ? 'pause' : 'walk';
+      p.stateTimer = 4 + Math.random() * 8;
+      p.reactCooldown = 0;
+      this.snapNpcToSegment(p);
+      if (world) {
+        const col = world.resolveCollisions(p.x, p.z, 0.5, p.y);
+        p.x = col.x;
+        p.z = col.z;
+        p.y = roadDeckYAt(p.x, p.z) + ROAD_SURFACE_OFFSET + SIDEWALK_HEIGHT_ABOVE_ROAD;
+        p.group.position.set(p.x, p.y, p.z);
+      }
+      nearby++;
+    }
+  }
+
+  private findNearbySidewalkSpots(
+    fx: number,
+    fz: number,
+    minDist: number,
+    maxDist: number,
+    count: number
+  ): Array<{ a: number; b: number; t: number; side: 1 | -1 }> {
+    const scored: Array<{ a: number; b: number; t: number; dist: number }> = [];
+    for (let i = 0; i < this.roads.segments.length; i++) {
+      const s = this.roads.segments[i];
+      const na = this.roads.nodes[s.a];
+      const nb = this.roads.nodes[s.b];
+      if (!na || !nb) continue;
+      const dx = nb.x - na.x;
+      const dz = nb.z - na.z;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 1) continue;
+      const tProj = Math.max(0.08, Math.min(0.92, ((fx - na.x) * dx + (fz - na.z) * dz) / lenSq));
+      const px = na.x + dx * tProj;
+      const pz = na.z + dz * tProj;
+      const d = Math.hypot(px - fx, pz - fz);
+      if (d <= maxDist + 16) {
+        scored.push({ a: s.a, b: s.b, t: tProj, dist: d });
+      }
+    }
+    scored.sort((u, v) => u.dist - v.dist);
+    const out: Array<{ a: number; b: number; t: number; side: 1 | -1 }> = [];
+    const usable = scored.slice(0, Math.max(6, count * 2));
+    if (usable.length === 0) {
+      const near = this.roads.findNearestNode(fx, fz);
+      const b = near.neighbors[0] ?? near.id;
+      for (let i = 0; i < Math.max(1, count); i++) {
+        out.push({ a: near.id, b, t: 0.15 + (i % 4) * 0.2, side: i % 2 === 0 ? 1 : -1 });
+      }
+      return out;
+    }
+    for (let i = 0; i < Math.max(1, count); i++) {
+      const seg = usable[i % usable.length];
+      // Spread along the segment so NPCs don't stack on top of each other
+      const spread = (i % 2 === 0 ? 1 : -1) * (0.08 + ((i * 0.11) % 0.34));
+      const t = Math.max(0.08, Math.min(0.92, seg.t + spread));
+      const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+      const na = this.roads.nodes[seg.a];
+      const nb = this.roads.nodes[seg.b];
+      const dCheck = na && nb ? Math.hypot(na.x + (nb.x - na.x) * t - fx, na.z + (nb.z - na.z) * t - fz) : minDist;
+      const finalT =
+        dCheck < minDist
+          ? Math.max(0.08, Math.min(0.92, seg.t + (seg.t < 0.5 ? 0.22 : -0.22)))
+          : t;
+      out.push({ a: seg.a, b: seg.b, t: finalT, side });
+    }
+    return out;
+  }
+
+  private pickSpawnNodeInRing(fx: number, fz: number, minDist: number, maxDist: number): number {
+    const ring: number[] = [];
+    const fallback: number[] = [];
     for (let i = 0; i < this.roads.nodes.length; i++) {
       const n = this.roads.nodes[i];
       if (n.neighbors.length === 0) continue;
       const d = Math.hypot(n.x - fx, n.z - fz);
-      if (d < maxDist && d > 45) candidates.push(i);
+      if (d >= minDist && d <= maxDist) {
+        ring.push(i);
+      } else if (d > Math.min(28, minDist * 0.6) && d <= maxDist * 1.2) {
+        fallback.push(i);
+      }
     }
-    if (candidates.length === 0) return this.roads.findNearestNode(fx, fz).id;
-    return candidates[Math.floor(Math.random() * candidates.length)];
+    const pool = ring.length > 0 ? ring : fallback;
+    if (pool.length === 0) return this.roads.findNearestNode(fx, fz).id;
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   private findSegmentWidth(a: number, b: number): number {
-    const na = this.roads.nodes[a];
-    const nb = this.roads.nodes[b];
-    if (!na || !nb) return 12;
-    const mx = (na.x + nb.x) * 0.5;
-    const mz = (na.z + nb.z) * 0.5;
-    const res = this.roads.distanceToNearestRoad(mx, mz);
-    return res.segment ? res.segment.width : 12;
+    return this.segWidthMap.get(this.getSegKey(a, b)) ?? 12;
+  }
+
+  private snapCarToSegment(c: TrafficCar): void {
+    const na = this.roads.nodes[c.a];
+    const nb = this.roads.nodes[c.b];
+    if (!na || !nb) return;
+    const dx = nb.x - na.x;
+    const dz = nb.z - na.z;
+    const segLen = Math.hypot(dx, dz) || 1;
+    const fx = dx / segLen;
+    const fz = dz / segLen;
+    const maxLane = Math.max(2.0, c.segWidth * 0.27);
+    const laneOff = Math.min(maxLane, c.kind === 'bus' ? 3.4 : 3.0);
+    c.x = na.x + dx * c.t - fz * laneOff;
+    c.z = na.z + dz * c.t + fx * laneOff;
+    const y = roadDeckYAt(c.x, c.z) + ROAD_SURFACE_OFFSET;
+    c.heading = Math.atan2(dx, dz);
+    c.group.position.set(c.x, y, c.z);
+    c.group.rotation.y = c.heading;
+  }
+
+  private snapNpcToSegment(p: Pedestrian): void {
+    const na = this.roads.nodes[p.a];
+    const nb = this.roads.nodes[p.b];
+    if (!na || !nb) return;
+    const dx = nb.x - na.x;
+    const dz = nb.z - na.z;
+    const segLen = Math.hypot(dx, dz) || 1;
+    const fx = dx / segLen;
+    const fz = dz / segLen;
+    const sidewalkOff = (p.segWidth * 0.5 + 2.0) * p.side;
+    p.x = na.x + dx * p.t - fz * sidewalkOff;
+    p.z = na.z + dz * p.t + fx * sidewalkOff;
+    p.y = roadDeckYAt(p.x, p.z) + ROAD_SURFACE_OFFSET + SIDEWALK_HEIGHT_ABOVE_ROAD;
+    p.heading = Math.atan2(dx, dz);
+    p.avoidX = 0;
+    p.avoidZ = 0;
+    p.group.position.set(p.x, p.y, p.z);
+    p.group.rotation.y = p.heading;
   }
 
   private pickTrafficKind(): TrafficKind {
@@ -329,7 +485,45 @@ export class LivingCitySystem {
     return 'bus';
   }
 
-  private pickNpcRole(): { role: NpcRole; name: string; voiceRole: VoiceRole } {
+  private pickNpcRole(forcedRole?: NpcRole): { role: NpcRole; name: string; voiceRole: VoiceRole } {
+    if (forcedRole === 'police') {
+      return {
+        role: 'police',
+        name: POLICE_NAMES[Math.floor(Math.random() * POLICE_NAMES.length)],
+        voiceRole: 'police',
+      };
+    }
+    if (forcedRole === 'shopkeeper') {
+      return {
+        role: 'shopkeeper',
+        name: SHOP_NAMES[Math.floor(Math.random() * SHOP_NAMES.length)],
+        voiceRole: 'shopkeeper',
+      };
+    }
+    if (forcedRole === 'mechanic') {
+      return {
+        role: 'mechanic',
+        name: MECH_NAMES[Math.floor(Math.random() * MECH_NAMES.length)],
+        voiceRole: 'mechanic',
+      };
+    }
+    if (forcedRole === 'informant') {
+      return {
+        role: 'informant',
+        name: INFO_NAMES[Math.floor(Math.random() * INFO_NAMES.length)],
+        voiceRole: 'informant',
+      };
+    }
+    if (forcedRole === 'citizen') {
+      const female = Math.random() < 0.46;
+      return {
+        role: 'citizen',
+        name: female
+          ? NPC_FEMALE_NAMES[Math.floor(Math.random() * NPC_FEMALE_NAMES.length)]
+          : NPC_MALE_NAMES[Math.floor(Math.random() * NPC_MALE_NAMES.length)],
+        voiceRole: female ? 'citizen_f' : 'citizen_m',
+      };
+    }
     const r = Math.random();
     if (r < 0.14) {
       return {
@@ -583,11 +777,10 @@ export class LivingCitySystem {
 
     this.group.add(g);
 
-    const a = this.pickNearbyNode(fx, fz, 520);
+    const a = this.pickSpawnNodeInRing(fx, fz, 130, 460);
     const nodeA = this.roads.nodes[a];
     const b = nodeA.neighbors[Math.floor(Math.random() * nodeA.neighbors.length)] ?? a;
-
-    this.cars.push({
+    const car: TrafficCar = {
       group: g,
       kind,
       colRadius,
@@ -595,18 +788,21 @@ export class LivingCitySystem {
       a,
       b,
       t: Math.random(),
+      segWidth: this.findSegmentWidth(a, b),
       speed: baseSpeed,
       baseSpeed,
       x: nodeA.x,
       z: nodeA.z,
       heading: 0,
       policePhase: Math.random() * 10,
-    });
+    };
+    this.snapCarToSegment(car);
+    this.cars.push(car);
   }
 
-  private spawnNpc(fx: number, fz: number): void {
+  private spawnNpc(fx: number, fz: number, preferNear = false, forcedRole?: NpcRole): void {
     const g = new THREE.Group();
-    const identity = this.pickNpcRole();
+    const identity = this.pickNpcRole(forcedRole);
 
     let shirtHex = NPC_SHIRTS[Math.floor(Math.random() * NPC_SHIRTS.length)];
     let pantHex = NPC_PANTS[Math.floor(Math.random() * NPC_PANTS.length)];
@@ -734,11 +930,26 @@ export class LivingCitySystem {
 
     this.group.add(g);
 
-    const a = this.pickNearbyNode(fx, fz, 260);
+    let a: number;
+    let b: number;
+    let t: number;
+    let side: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
+    if (preferNear) {
+      const spots = this.findNearbySidewalkSpots(fx, fz, 10, 44, this.npcs.length + 4);
+      const chosen = spots[this.npcs.length % spots.length];
+      a = chosen.a;
+      b = chosen.b;
+      t = chosen.t;
+      side = chosen.side;
+    } else {
+      a = this.pickSpawnNodeInRing(fx, fz, 42, 145);
+      const nodeA = this.roads.nodes[a];
+      b = nodeA.neighbors[Math.floor(Math.random() * nodeA.neighbors.length)] ?? a;
+      t = Math.random();
+    }
     const nodeA = this.roads.nodes[a];
-    const b = nodeA.neighbors[Math.floor(Math.random() * nodeA.neighbors.length)] ?? a;
     const id = `npc_${++this.npcSeq}`;
-    this.npcs.push({
+    const ped: Pedestrian = {
       id,
       group: g,
       headGroup,
@@ -749,8 +960,9 @@ export class LivingCitySystem {
       armR,
       a,
       b,
-      t: Math.random(),
-      side: Math.random() > 0.5 ? 1 : -1,
+      t,
+      segWidth: this.findSegmentWidth(a, b),
+      side,
       speed: 1.15 + Math.random() * 0.72,
       anim: Math.random() * 10,
       x: nodeA.x,
@@ -759,6 +971,7 @@ export class LivingCitySystem {
       heading: 0,
       state: 'walk',
       stateTimer: 4 + Math.random() * 10,
+      reactCooldown: 0,
       name: identity.name,
       role: identity.role,
       voiceRole: identity.voiceRole,
@@ -766,7 +979,9 @@ export class LivingCitySystem {
       talkLevel: 0,
       avoidX: 0,
       avoidZ: 0,
-    });
+    };
+    this.snapNpcToSegment(ped);
+    this.npcs.push(ped);
   }
 
   public update(
@@ -804,23 +1019,23 @@ export class LivingCitySystem {
       if (!na || !nb) continue;
 
       const distToFocus = Math.hypot(c.x - focusX, c.z - focusZ);
-      if (distToFocus > 780) {
-        c.a = this.pickNearbyNode(focusX, focusZ, 520);
+      if (distToFocus > 660) {
+        c.a = this.pickSpawnNodeInRing(focusX, focusZ, 210, 460);
         const newA = this.roads.nodes[c.a];
         c.b = newA.neighbors[Math.floor(Math.random() * newA.neighbors.length)] ?? c.a;
-        c.t = Math.random() * 0.5;
+        c.t = Math.random() * 0.45;
+        c.segWidth = this.findSegmentWidth(c.a, c.b);
+        c.speed = c.baseSpeed;
+        this.snapCarToSegment(c);
         continue;
       }
 
-      const isFar = distToFocus > 290;
-      const stepDt = isFar ? dt * 2 : dt;
-      if (isFar && (i + this.frameTick) % 2 !== 0) {
-        continue;
-      }
+      const isFar = distToFocus > 260;
+      const stepDt = dt;
 
-      const dx = nb.x - na.x;
-      const dz = nb.z - na.z;
-      const segLen = Math.hypot(dx, dz) || 1;
+      let dx = nb.x - na.x;
+      let dz = nb.z - na.z;
+      let segLen = Math.hypot(dx, dz) || 1;
 
       let targetSpeed = c.baseSpeed;
       const isNS = Math.abs(dz) > Math.abs(dx);
@@ -863,24 +1078,32 @@ export class LivingCitySystem {
         const options = cur.neighbors.filter((n) => n !== prev);
         c.b = options.length > 0 ? options[Math.floor(Math.random() * options.length)] : prev;
         c.t = 0;
+        c.segWidth = this.findSegmentWidth(c.a, c.b);
       }
 
+      const curA = this.roads.nodes[c.a];
+      const curB = this.roads.nodes[c.b];
+      if (!curA || !curB) continue;
+      dx = curB.x - curA.x;
+      dz = curB.z - curA.z;
+      segLen = Math.hypot(dx, dz) || 1;
       const fx = dx / segLen;
       const fz = dz / segLen;
-      const laneOff = c.kind === 'bus' ? 3.3 : 3.0;
+      const maxLane = Math.max(2.0, c.segWidth * 0.27);
+      const laneOff = Math.min(maxLane, c.kind === 'bus' ? 3.4 : 3.0);
       const perpX = -fz * laneOff;
       const perpZ = fx * laneOff;
-      c.x = na.x + dx * c.t + perpX;
-      c.z = na.z + dz * c.t + perpZ;
+      c.x = curA.x + dx * c.t + perpX;
+      c.z = curA.z + dz * c.t + perpZ;
       const y = roadDeckYAt(c.x, c.z) + ROAD_SURFACE_OFFSET;
       const targetHeading = Math.atan2(dx, dz);
-      c.heading = dampAngle(c.heading, targetHeading, 9.5, stepDt);
+      c.heading = dampAngle(c.heading, targetHeading, 8.5, stepDt);
 
       c.group.position.set(c.x, y, c.z);
       c.group.rotation.y = c.heading;
     }
 
-    // 2. Update pedestrians with accurate sidewalk placement, separation, wall collisions & talk animations
+    // 2. Update pedestrians with cached sidewalk widths, outer-ring recycle snapping, separation & smooth motion
     for (let i = 0; i < this.npcs.length; i++) {
       const p = this.npcs[i];
       const na = this.roads.nodes[p.a];
@@ -888,26 +1111,27 @@ export class LivingCitySystem {
       if (!na || !nb) continue;
 
       const isDialogueNpc = p.id === this.activeDialogueNpcId;
-      const dx = nb.x - na.x;
-      const dz = nb.z - na.z;
-      const segLen = Math.hypot(dx, dz) || 1;
+      let dx = nb.x - na.x;
+      let dz = nb.z - na.z;
+      let segLen = Math.hypot(dx, dz) || 1;
       const dist = Math.hypot(p.x - focusX, p.z - focusZ);
 
       // Never recycle the NPC actively engaged in dialogue with the player!
-      if (!isDialogueNpc && dist > 360) {
-        p.a = this.pickNearbyNode(focusX, focusZ, 240);
+      if (!isDialogueNpc && dist > 205) {
+        p.a = this.pickSpawnNodeInRing(focusX, focusZ, 48, 140);
         const newA = this.roads.nodes[p.a];
         p.b = newA.neighbors[Math.floor(Math.random() * newA.neighbors.length)] ?? p.a;
         p.t = Math.random();
-        p.avoidX = 0;
-        p.avoidZ = 0;
-        continue;
-      }
-      if (!isDialogueNpc && dist > 140 && (i + this.frameTick) % 2 !== 0) {
+        p.segWidth = this.findSegmentWidth(p.a, p.b);
+        p.state = 'walk';
+        p.stateTimer = 5 + Math.random() * 8;
+        p.reactCooldown = 0;
+        this.snapNpcToSegment(p);
         continue;
       }
 
-      const stepDt = !isDialogueNpc && dist > 140 ? dt * 2 : dt;
+      const stepDt = dt;
+      if (p.reactCooldown > 0) p.reactCooldown = Math.max(0, p.reactCooldown - stepDt);
 
       if (isDialogueNpc) {
         p.state = 'talk';
@@ -916,16 +1140,17 @@ export class LivingCitySystem {
       } else {
         p.talkLevel = 0;
         p.stateTimer -= stepDt;
-        if (dist < 4.5 && p.state !== 'react') {
+        if (dist < 3.4 && p.state !== 'react' && p.reactCooldown <= 0) {
           p.state = 'react';
-          p.stateTimer = 2.0;
-        } else if (p.state === 'react' && dist > 6.5) {
+          p.stateTimer = 1.6;
+        } else if (p.state === 'react' && (dist > 5.0 || p.stateTimer <= 0)) {
           p.state = 'walk';
           p.stateTimer = 5 + Math.random() * 8;
+          p.reactCooldown = 6.0;
         } else if (p.state === 'talk') {
           p.state = 'walk';
           p.stateTimer = 4 + Math.random() * 6;
-        } else if (p.state === 'walk' && p.stateTimer <= 0 && Math.random() < 0.25) {
+        } else if (p.state === 'walk' && p.stateTimer <= 0 && Math.random() < 0.22) {
           p.state = 'pause';
           p.stateTimer = 2.0 + Math.random() * 2.5;
         } else if (p.state === 'pause' && p.stateTimer <= 0) {
@@ -941,23 +1166,36 @@ export class LivingCitySystem {
           p.a = p.b;
           const cur = this.roads.nodes[p.a];
           const options = cur.neighbors.filter((n) => n !== prev);
-          p.b = options.length > 0 ? options[Math.floor(Math.random() * options.length)] : prev;
+          const nextB = options.length > 0 ? options[Math.floor(Math.random() * options.length)] : prev;
+          // Preserve physical sidewalk side when reversing at dead ends!
+          if (nextB === prev) {
+            p.side = p.side === 1 ? -1 : 1;
+          }
+          p.b = nextB;
           p.t = 0;
+          p.segWidth = this.findSegmentWidth(p.a, p.b);
         }
       }
 
-      // Exact sidewalk center offset derived from actual road segment width
+      const curA = this.roads.nodes[p.a];
+      const curB = this.roads.nodes[p.b];
+      if (!curA || !curB) continue;
+      dx = curB.x - curA.x;
+      dz = curB.z - curA.z;
+      segLen = Math.hypot(dx, dz) || 1;
+
+      // Exact cached sidewalk center offset derived from actual road segment width
       const fx = dx / segLen;
       const fz = dz / segLen;
-      const segW = this.findSegmentWidth(p.a, p.b);
-      const sidewalkOff = (segW * 0.5 + 1.85) * p.side;
-      let targetX = na.x + dx * p.t - fz * sidewalkOff;
-      let targetZ = na.z + dz * p.t + fx * sidewalkOff;
+      const sidewalkOff = (p.segWidth * 0.5 + 2.0) * p.side;
+      let targetX = curA.x + dx * p.t - fz * sidewalkOff;
+      let targetZ = curA.z + dz * p.t + fx * sidewalkOff;
 
       // Soft NPC-vs-NPC social separation (prevents clumping/overlapping)
       let sepX = 0;
       let sepZ = 0;
-      if (dist < 90 && !isDialogueNpc) {
+      const nearCheck = dist < 95 && !isDialogueNpc;
+      if (nearCheck) {
         for (let j = 0; j < this.npcs.length; j++) {
           if (i === j) continue;
           const o = this.npcs[j];
@@ -965,28 +1203,30 @@ export class LivingCitySystem {
           const oz = p.z - o.z;
           const od = Math.hypot(ox, oz);
           if (od > 0.001 && od < 1.35) {
-            const push = (1.35 - od) * 0.65;
+            const push = (1.35 - od) * 0.55;
             sepX += (ox / od) * push;
             sepZ += (oz / od) * push;
           }
         }
       }
-      p.avoidX = THREE.MathUtils.damp(p.avoidX, sepX, 6, stepDt);
-      p.avoidZ = THREE.MathUtils.damp(p.avoidZ, sepZ, 6, stepDt);
+      p.avoidX = THREE.MathUtils.damp(p.avoidX, sepX, 5, stepDt);
+      p.avoidZ = THREE.MathUtils.damp(p.avoidZ, sepZ, 5, stepDt);
 
       targetX += p.avoidX;
       targetZ += p.avoidZ;
 
       const wy = roadDeckYAt(targetX, targetZ) + ROAD_SURFACE_OFFSET + SIDEWALK_HEIGHT_ABOVE_ROAD;
-      if (world && !isDialogueNpc) {
-        const col = world.resolveCollisions(targetX, targetZ, 0.48, wy);
+      if (world && nearCheck) {
+        const col = world.resolveCollisions(targetX, targetZ, 0.46, wy);
         targetX = col.x;
         targetZ = col.z;
       }
 
-      p.x = isDialogueNpc ? p.x : THREE.MathUtils.damp(p.x, targetX, 12, stepDt);
-      p.z = isDialogueNpc ? p.z : THREE.MathUtils.damp(p.z, targetZ, 12, stepDt);
-      p.y = wy;
+      if (!isDialogueNpc) {
+        p.x = THREE.MathUtils.damp(p.x, targetX, 10, stepDt);
+        p.z = THREE.MathUtils.damp(p.z, targetZ, 10, stepDt);
+        p.y = wy;
+      }
 
       if (p.state === 'walk') {
         p.anim += stepDt * (4.6 + p.speed * 1.9);

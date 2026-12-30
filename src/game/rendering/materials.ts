@@ -143,8 +143,8 @@ export class MaterialLibrary {
         emissive: new THREE.Color(0xffdfa8),
         emissiveIntensity: 0.12,
         roughness: 1.0, // modulated cleanly by roughnessMap (0.10 glass vs 0.72 frames)
-        metalness: 0.78,
-        envMapIntensity: 1.4,
+        metalness: 0.82,
+        envMapIntensity: 1.65,
       });
       this.glassTowers.push(mat);
       this.nightEmissiveMats.push(mat);
@@ -158,9 +158,10 @@ export class MaterialLibrary {
         map: set.map,
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffdca0),
-        emissiveIntensity: 0.1,
-        roughness: i % 3 === 1 ? 0.42 : 0.62,
-        metalness: i % 3 === 1 ? 0.38 : 0.22,
+        emissiveIntensity: 0.12,
+        roughness: i % 3 === 1 ? 0.36 : 0.56,
+        metalness: i % 3 === 1 ? 0.44 : 0.24,
+        envMapIntensity: 1.25,
       });
       this.commercials.push(mat);
       this.nightEmissiveMats.push(mat);
@@ -288,10 +289,10 @@ export class MaterialLibrary {
     });
     this.stopLineMat = new THREE.MeshStandardMaterial({
       color: 0xf1f5f9,
-      roughness: 0.78,
+      roughness: 0.74,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
     });
 
     const streetTex = createAsphaltTexture(maxAnisotropy, 2, false);
@@ -304,20 +305,20 @@ export class MaterialLibrary {
     this.asphaltStreet = new THREE.MeshStandardMaterial({
       map: streetTex,
       bumpMap: asphaltBump,
-      bumpScale: 0.08,
+      bumpScale: 0.1,
       roughness: 0.78,
-      metalness: 0.08,
+      metalness: 0.1,
       side: THREE.FrontSide,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     this.asphaltArterial = new THREE.MeshStandardMaterial({
       map: arterialTex,
       bumpMap: asphaltBump,
-      bumpScale: 0.08,
+      bumpScale: 0.1,
       roughness: 0.76,
-      metalness: 0.1,
+      metalness: 0.12,
       side: THREE.FrontSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -326,9 +327,9 @@ export class MaterialLibrary {
     this.asphaltHighway = new THREE.MeshStandardMaterial({
       map: hwyTex,
       bumpMap: asphaltBump,
-      bumpScale: 0.07,
-      roughness: 0.74,
-      metalness: 0.12,
+      bumpScale: 0.085,
+      roughness: 0.72,
+      metalness: 0.14,
       side: THREE.FrontSide,
       polygonOffset: true,
       polygonOffsetFactor: -3,
@@ -337,10 +338,10 @@ export class MaterialLibrary {
     this.asphaltRace = new THREE.MeshStandardMaterial({
       map: arterialTex,
       bumpMap: asphaltBump,
-      bumpScale: 0.06,
+      bumpScale: 0.075,
       color: 0x9aa0aa,
-      roughness: 0.74,
-      metalness: 0.1,
+      roughness: 0.72,
+      metalness: 0.12,
       side: THREE.FrontSide,
       polygonOffset: true,
       polygonOffsetFactor: -3,
@@ -349,10 +350,13 @@ export class MaterialLibrary {
     this.runwayMat = new THREE.MeshStandardMaterial({
       map: runwayTex,
       bumpMap: asphaltBump,
-      bumpScale: 0.07,
-      roughness: 0.82,
-      metalness: 0.06,
+      bumpScale: 0.08,
+      roughness: 0.8,
+      metalness: 0.08,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.wetRoadMats.push(
       this.asphaltStreet,
@@ -366,10 +370,13 @@ export class MaterialLibrary {
     this.sidewalkMat = new THREE.MeshStandardMaterial({
       map: sideTex,
       bumpMap: sidewalkBump,
-      bumpScale: 0.1,
-      roughness: 0.86,
-      metalness: 0.04,
+      bumpScale: 0.12,
+      roughness: 0.84,
+      metalness: 0.05,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
 
     const lampPoolTex = createLampPoolTexture();
@@ -488,8 +495,8 @@ export class MaterialLibrary {
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
+      polygonOffsetFactor: -7,
+      polygonOffsetUnits: -7,
     });
 
     this.terrainMat = new THREE.MeshStandardMaterial({
@@ -551,10 +558,10 @@ export class MaterialLibrary {
     this.crosswalkMat = new THREE.MeshStandardMaterial({
       map: cwTex,
       transparent: true,
-      roughness: 0.78,
+      roughness: 0.76,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -6,
       depthWrite: false,
     });
 
@@ -786,6 +793,23 @@ export class MaterialLibrary {
   private lastTrafficPhase = -1;
   private readonly puddleWetness = { value: 0 };
 
+  public setReflectionsEnabled(enabled: boolean): void {
+    const glassEnv = enabled ? 1.65 : 0.28;
+    const commEnv = enabled ? 1.25 : 0.25;
+    const waterEnv = enabled ? 1.4 : 0.35;
+    for (let i = 0; i < this.glassTowers.length; i++) {
+      this.glassTowers[i].envMapIntensity = glassEnv;
+    }
+    for (let i = 0; i < this.commercials.length; i++) {
+      this.commercials[i].envMapIntensity = commEnv;
+    }
+    this.tintedGlassMat.envMapIntensity = enabled ? 1.35 : 0.25;
+    this.waterMat.envMapIntensity = waterEnv;
+    this.shelterGlassMat.envMapIntensity = enabled ? 1.4 : 0.25;
+    this.poolWaterMat.envMapIntensity = enabled ? 1.4 : 0.3;
+    this.guardrailMat.envMapIntensity = enabled ? 1.15 : 0.3;
+  }
+
   public updateAtmosphere(nightFactor: number, wetness: number, elapsedSec = 0): void {
     // Advance animated water ripple shader
     this.waterUniforms.uTime.value = elapsedSec;
@@ -795,32 +819,32 @@ export class MaterialLibrary {
     if (nightDirty) {
       this.lastNightFactor = nightFactor;
       // Emissive facade windows & civic signage glow warmly as dusk/night approaches
-      const winIntensity = 0.12 + nightFactor * 1.15;
+      const winIntensity = 0.14 + nightFactor * 1.28;
       for (let i = 0; i < this.nightEmissiveMats.length; i++) {
         this.nightEmissiveMats[i].emissiveIntensity = winIntensity;
       }
 
       // Streetlamp luminaires & warm ground light pools brighten strongly at night
-      this.lampBulbMat.emissiveIntensity = 0.25 + nightFactor * 2.8;
-      this.lampPoolMat.opacity = Math.max(0, nightFactor * 0.42);
+      this.lampBulbMat.emissiveIntensity = 0.28 + nightFactor * 3.1;
+      this.lampPoolMat.opacity = Math.max(0, nightFactor * 0.46);
       this.lampPoolMat.visible = nightFactor > 0.05;
-      this.billboardAccentMat.emissiveIntensity = 0.28 + nightFactor * 0.96;
-      this.neonBlueMat.emissiveIntensity = 0.5 + nightFactor * 1.35;
-      this.neonGreenMat.emissiveIntensity = 0.45 + nightFactor * 1.15;
+      this.billboardAccentMat.emissiveIntensity = 0.28 + nightFactor * 1.05;
+      this.neonBlueMat.emissiveIntensity = 0.5 + nightFactor * 1.45;
+      this.neonGreenMat.emissiveIntensity = 0.45 + nightFactor * 1.25;
     }
 
     const wetDirty = Math.abs(wetness - this.lastWetness) > 0.004;
     if (wetDirty) {
       this.lastWetness = wetness;
       // Wet asphalt glistening during rain
-      const rough = THREE.MathUtils.lerp(0.84, 0.16, wetness);
-      const metal = THREE.MathUtils.lerp(0.06, 0.34, wetness);
+      const rough = THREE.MathUtils.lerp(0.82, 0.14, wetness);
+      const metal = THREE.MathUtils.lerp(0.08, 0.42, wetness);
       for (let i = 0; i < this.wetRoadMats.length; i++) {
         this.wetRoadMats[i].roughness = rough;
         this.wetRoadMats[i].metalness = metal;
       }
-      this.sidewalkMat.roughness = THREE.MathUtils.lerp(0.9, 0.3, wetness);
-      this.waterMat.roughness = THREE.MathUtils.lerp(0.12, 0.06, wetness);
+      this.sidewalkMat.roughness = THREE.MathUtils.lerp(0.88, 0.28, wetness);
+      this.waterMat.roughness = THREE.MathUtils.lerp(0.11, 0.05, wetness);
     }
   }
 

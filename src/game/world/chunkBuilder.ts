@@ -1400,20 +1400,31 @@ export function buildChunk(
     district.zoneType === 'nightlife' ||
     district.zoneType === 'core';
 
-  // Precompute max perpendicular road clearance around every intersection node in this chunk
+  // Precompute max perpendicular road clearance & highest-priority road kind around every intersection node in this chunk
+  const roadKindPriority = (kind: string): number =>
+    kind === 'runway' ? 5 : kind === 'highway' ? 4 : kind === 'arterial' ? 3 : kind === 'coastal' ? 2 : kind === 'race' ? 1 : 0;
   const nodeClearRadius = new Map<number, number>();
+  const nodeTopKind = new Map<number, string>();
   for (const s of chunkRoads) {
     const na = roads.nodes[s.a];
     const nb = roads.nodes[s.b];
     if (na.isIntersection) {
       nodeClearRadius.set(s.a, Math.max(nodeClearRadius.get(s.a) ?? 0, s.width * 0.5 + 2.2));
+      const prevKind = nodeTopKind.get(s.a);
+      if (!prevKind || roadKindPriority(s.kind) > roadKindPriority(prevKind)) {
+        nodeTopKind.set(s.a, s.kind);
+      }
     }
     if (nb.isIntersection) {
       nodeClearRadius.set(s.b, Math.max(nodeClearRadius.get(s.b) ?? 0, s.width * 0.5 + 2.2));
+      const prevKind = nodeTopKind.get(s.b);
+      if (!prevKind || roadKindPriority(s.kind) > roadKindPriority(prevKind)) {
+        nodeTopKind.set(s.b, s.kind);
+      }
     }
   }
 
-  // Flat intersection plaza pads so 4-way, diagonal, and highway junctions stitch seamlessly
+  // Flat intersection plaza pads so 4-way, diagonal, and highway junctions stitch seamlessly without z-fighting
   const builtIntersectionIds = new Set<number>();
   for (const s of chunkRoads) {
     for (const nodeId of [s.a, s.b]) {
@@ -1430,10 +1441,16 @@ export function buildChunk(
       }
       builtIntersectionIds.add(nodeId);
       const padR = nodeClearRadius.get(nodeId) ?? 10;
-      const padY = roadDeckYAt(node.x, node.z) + ROAD_CENTER_OFFSET + 0.022;
-      const padGeo = new THREE.CylinderGeometry(padR, padR, ROAD_SLAB_THICKNESS, 16);
+      const padY = roadDeckYAt(node.x, node.z) + ROAD_CENTER_OFFSET + 0.032 + (nodeId % 3) * 0.002;
+      const padGeo = new THREE.CylinderGeometry(padR, padR, ROAD_SLAB_THICKNESS, 20);
       geometries.push(padGeo);
-      const padMat = s.kind === 'highway' ? mats.asphaltHighway : s.kind === 'arterial' ? mats.asphaltArterial : mats.asphaltStreet;
+      const bestKind = nodeTopKind.get(nodeId) ?? s.kind;
+      const padMat =
+        bestKind === 'highway'
+          ? mats.asphaltHighway
+          : bestKind === 'arterial' || bestKind === 'coastal'
+            ? mats.asphaltArterial
+            : mats.asphaltStreet;
       const pad = new THREE.Mesh(padGeo, padMat);
       pad.position.set(node.x - center.x, padY, node.z - center.z);
       pad.receiveShadow = true;
@@ -1475,12 +1492,14 @@ export function buildChunk(
       const nearIntersection = distFromA < clearA + 4.5 || distFromB < clearB + 4.5;
       const y0 = roadDeckYAt(x0, z0) + ROAD_CENTER_OFFSET;
       const y1 = roadDeckYAt(x1, z1) + ROAD_CENTER_OFFSET;
-      // Tiny deterministic epsilon eliminates intersection/chunk seam z-fighting
-      const zFightEps = (s.id % 5) * 0.004;
+      const isSloped = Math.abs(y1 - y0) > 0.05;
+      // Alternating sub-segment micro-step + deterministic segment offset prevents ALL coplanar z-fighting shimmer
+      const subStepEps = (k % 2) * 0.004;
+      const zFightEps = (s.id % 5) * 0.003 + subStepEps;
       const my = (y0 + y1) * 0.5 + zFightEps;
       const roadTopY = my + ROAD_SLAB_THICKNESS * 0.5;
       const swTopY = roadTopY + SIDEWALK_HEIGHT_ABOVE_ROAD;
-      const segLen = Math.hypot(x1 - x0, z1 - z0) + 1.6; // overlap stitches consecutive sub-segments cleanly
+      const segLen = Math.hypot(x1 - x0, z1 - z0) + (isSloped ? 0.85 : 0.35);
       const pitch = -Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
       const minGroundY = Math.min(groundHeightAt(x0, z0), groundHeightAt(mx, mz), groundHeightAt(x1, z1));
       const isBridge = minGroundY < WATER_LEVEL + 0.85;
@@ -1530,13 +1549,13 @@ export function buildChunk(
           const parapet = new THREE.Mesh(sharedUnitBox, mats.concreteDarkMat);
           parapet.position.set(
             mx + perpX * railOff * side - center.x,
-            my - 0.1,
+            my - 0.1 + subStepEps * 0.5,
             mz + perpZ * railOff * side - center.z
           );
           parapet.rotation.order = 'YXZ';
           parapet.rotation.y = angle;
           parapet.rotation.x = pitch;
-          parapet.scale.set(0.65, 1.35, segLen);
+          parapet.scale.set(0.65, 1.35, Math.max(2, segLen - 0.12));
           group.add(parapet);
           // Exact oriented bridge parapet collider along full rail length (no diagonal gaps)
           pushOBBCollider(
@@ -1597,23 +1616,24 @@ export function buildChunk(
 
       // Sidewalk shoulders & raised concrete curbstones pulled cleanly BACK from intersections
       if (!isBridge && !nearIntersection && (s.kind === 'arterial' || s.kind === 'street' || s.kind === 'coastal')) {
-        // Sidewalk sits crisply above road surface (+SIDEWALK_HEIGHT_ABOVE_ROAD), flanking asphalt outside lanes
+        // Sidewalk sits crisply above road surface (+SIDEWALK_HEIGHT_ABOVE_ROAD), cleanly outside concrete curbstone
         const swWidth = 3.4;
-        const swGeo = new THREE.BoxGeometry(swWidth, 0.34, Math.max(2, segLen - 0.8));
+        const swSegLen = Math.max(2, segLen - (isSloped ? 0.5 : 0.2));
+        const swGeo = new THREE.BoxGeometry(swWidth, 0.34, swSegLen);
         const swUv = swGeo.attributes.uv as THREE.BufferAttribute;
-        const swRepeatZ = Math.max(1, segLen / 14);
+        const swRepeatZ = Math.max(1, swSegLen / 14);
         for (let u = 0; u < swUv.count; u++) {
           swUv.setY(u, swUv.getY(u) * swRepeatZ);
         }
         geometries.push(swGeo);
         const curbPerpX = Math.cos(angle);
         const curbPerpZ = -Math.sin(angle);
-        const swOff = s.width * 0.5 + swWidth * 0.5 + 0.08;
+        const swOff = s.width * 0.5 + 0.42 + swWidth * 0.5;
         for (const side of [-1, 1]) {
           const swMesh = new THREE.Mesh(swGeo, mats.sidewalkMat);
           swMesh.position.set(
             mx + curbPerpX * swOff * side - center.x,
-            swTopY - 0.17,
+            swTopY - 0.17 + subStepEps,
             mz + curbPerpZ * swOff * side - center.z
           );
           swMesh.rotation.order = 'YXZ';
@@ -1623,19 +1643,19 @@ export function buildChunk(
           group.add(swMesh);
         }
 
-        // Raised concrete curbstones flanking asphalt edge for crisp street definition
-        const curbOff = s.width * 0.5 + 0.2;
+        // Raised concrete curbstones flanking asphalt edge with zero inner-edge overlap against sidewalk
+        const curbOff = s.width * 0.5 + 0.21;
         for (const side of [-1, 1]) {
           const curb = new THREE.Mesh(sharedUnitBox, mats.medianMat);
           curb.position.set(
             mx + curbPerpX * curbOff * side - center.x,
-            roadTopY + CURB_HEIGHT_ABOVE_ROAD - 0.26,
+            roadTopY + CURB_HEIGHT_ABOVE_ROAD - 0.26 + subStepEps,
             mz + curbPerpZ * curbOff * side - center.z
           );
           curb.rotation.order = 'YXZ';
           curb.rotation.y = angle;
           curb.rotation.x = pitch;
-          curb.scale.set(0.38, 0.26, Math.max(2, segLen - 0.8));
+          curb.scale.set(0.38, 0.26, swSegLen);
           group.add(curb);
         }
 
@@ -1847,14 +1867,19 @@ export function buildChunk(
           cwGeo.rotateX(-Math.PI / 2);
           geometries.push(cwGeo);
           const cw = new THREE.Mesh(cwGeo, mats.crosswalkMat);
-          cw.position.set(cwx, roadTopY + 0.028, cwz);
+          cw.position.set(cwx, roadTopY + 0.058, cwz);
+          cw.rotation.order = 'YXZ';
           cw.rotation.y = angle;
+          cw.rotation.x = pitch;
+          cw.renderOrder = 1;
           group.add(cw);
 
           // Crisp painted white stop bar right behind crosswalk
           const stopBar = new THREE.Mesh(sharedUnitBox, mats.stopLineMat);
-          stopBar.position.set(cwx + fx * 3.1, roadTopY + 0.015, cwz + fz * 3.1);
+          stopBar.position.set(cwx + fx * 3.1, roadTopY + 0.036, cwz + fz * 3.1);
+          stopBar.rotation.order = 'YXZ';
           stopBar.rotation.y = angle;
+          stopBar.rotation.x = pitch;
           stopBar.scale.set(s.width - 1.4, 0.025, 0.65);
           group.add(stopBar);
 
@@ -2191,6 +2216,7 @@ export function buildChunk(
     const arms = new THREE.InstancedMesh(sharedLampArmGeo, mats.lampPoleMat, lampTransforms.length);
     const bulbs = new THREE.InstancedMesh(sharedLampBulbGeo, mats.lampBulbMat, lampTransforms.length);
     const pools = new THREE.InstancedMesh(sharedLampPoolGeo, mats.lampPoolMat, lampTransforms.length);
+    pools.renderOrder = 2;
     for (let i = 0; i < lampTransforms.length; i++) {
       const t = lampTransforms[i];
       _pos.set(t.x, t.y, t.z);

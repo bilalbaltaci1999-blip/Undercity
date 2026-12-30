@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import {
-  ACCENT_SWATCHES,
   CharacterAppearance,
   InputState,
-  OUTFIT_PRESETS,
   VEHICLE_SPECS,
   VehicleKind,
   VehicleSpec,
@@ -11,6 +9,11 @@ import {
 import { groundHeightAt, roadDeckYAt } from '../world/terrain';
 import { ROAD_SURFACE_OFFSET, WATER_LEVEL, clampToWorld } from '../world/worldConfig';
 import { WorldManager } from '../world/worldManager';
+import { MotorcycleRig, buildYamahaR25Rig, tryAttachYamahaR25Glb } from './motorcycleModel';
+import { MotoRiderTargets } from './riderIK';
+
+const _motoLeftFootScratch = new THREE.Vector3();
+const _motoGroundScratch = new THREE.Vector3();
 
 const plateTexCache = new Map<string, THREE.CanvasTexture>();
 
@@ -99,11 +102,10 @@ export class DrivableVehicle {
   private readonly bodyTiltGroup = new THREE.Group();
   private damageRollBias = 0;
   private damagePitchBias = 0;
-  private riderGroup: THREE.Group | null = null;
-  private riderJacketMat: THREE.MeshStandardMaterial | null = null;
-  private riderPantsMat: THREE.MeshStandardMaterial | null = null;
-  private riderAccentMat: THREE.MeshStandardMaterial | null = null;
   private damageFlickerClock = 0;
+  private motoRig: MotorcycleRig | null = null;
+  private motoGlbLoading = false;
+  private disposed = false;
   private readonly wheels: THREE.Mesh[] = [];
   private readonly frontWheelPivots: THREE.Group[] = [];
   private readonly handlebarPivot = new THREE.Group();
@@ -276,193 +278,14 @@ export class DrivableVehicle {
     });
 
     if (this.kind === 'moto') {
-      // Sculpted Street Superbike (Apex R1)
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.34, 1.32), carbon);
-      chassis.position.set(0, 0.54, -0.04);
-      chassis.castShadow = true;
-      this.bodyTiltGroup.add(chassis);
-
-      // Sculpted aerodynamic fairing + fuel tank profile
-      const bodyGeo = makeExtrudedSideProfile(
-        [
-          [-0.95, 0.76],
-          [-0.55, 0.7],
-          [-0.22, 0.7],
-          [-0.08, 0.88],
-          [0.24, 0.92],
-          [0.54, 0.82],
-          [0.72, 0.66],
-          [0.45, 0.46],
-          [-0.1, 0.42],
-          [-0.45, 0.62],
-          [-0.98, 0.86],
-        ],
-        0.38,
-        0.045,
-        0.045
-      );
-      const bodyMesh = new THREE.Mesh(bodyGeo, paint);
-      bodyMesh.castShadow = true;
-      this.bodyTiltGroup.add(bodyMesh);
-
-      // Lower belly pan
-      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.84), trim);
-      belly.position.set(0, 0.4, 0.08);
-      this.bodyTiltGroup.add(belly);
-
-      // Stepped rider seat
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.52), trim);
-      seat.position.set(0, 0.74, -0.4);
-      this.bodyTiltGroup.add(seat);
-
-      // Seated 3D Motorcycle Rider (visible when mounted; leans dynamically with bike)
-      const rider = new THREE.Group();
-      const riderJacketMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.56, metalness: 0.14 });
-      const riderPantsMat = new THREE.MeshStandardMaterial({ color: 0x202736, roughness: 0.84, metalness: 0.05 });
-      const riderAccentMat = new THREE.MeshStandardMaterial({ color: 0xe53945, roughness: 0.4, metalness: 0.28 });
-      const helmetMat = new THREE.MeshStandardMaterial({ color: 0x12151b, roughness: 0.2, metalness: 0.65 });
-      const visorMat = new THREE.MeshPhysicalMaterial({ color: 0x090d14, roughness: 0.06, metalness: 0.92, clearcoat: 1.0 });
-      const gloveMat = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.7 });
-      this.riderJacketMat = riderJacketMat;
-      this.riderPantsMat = riderPantsMat;
-      this.riderAccentMat = riderAccentMat;
-
-      // Pelvis & forward-leaning athletic torso
-      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.17, 0.26), riderPantsMat);
-      pelvis.position.set(0, 0.84, -0.34);
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.48, 10), riderJacketMat);
-      torso.scale.set(1.18, 1, 0.82);
-      torso.position.set(0, 1.09, -0.17);
-      torso.rotation.x = 0.58;
-      torso.castShadow = true;
-      const spineStripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.04), riderAccentMat);
-      spineStripe.position.set(0, 1.12, -0.29);
-      spineStripe.rotation.x = 0.58;
-
-      // Helmet + reflective visor + racing accent crest
-      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), helmetMat);
-      helmet.scale.set(0.96, 1.04, 1.12);
-      helmet.position.set(0, 1.38, -0.02);
-      helmet.castShadow = true;
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.095, 0.1), visorMat);
-      visor.position.set(0, 1.37, 0.09);
-      visor.rotation.x = 0.25;
-      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.24), riderAccentMat);
-      crest.position.set(0, 1.5, -0.04);
-      crest.rotation.x = 0.35;
-
-      // Arms reaching forward onto handlebars + gloved hands
-      for (const sx of [-1, 1]) {
-        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.32, 8), riderJacketMat);
-        upperArm.position.set(sx * 0.22, 1.15, 0.04);
-        upperArm.rotation.x = 0.92;
-        upperArm.rotation.z = sx * 0.2;
-        const foreArm = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.04, 0.28, 8), riderJacketMat);
-        foreArm.position.set(sx * 0.28, 1.0, 0.29);
-        foreArm.rotation.x = 1.25;
-        foreArm.rotation.z = sx * -0.15;
-        const glove = new THREE.Mesh(new THREE.SphereGeometry(0.048, 7, 6), gloveMat);
-        glove.position.set(sx * 0.31, 0.92, 0.44);
-
-        // Thigh, shin & riding boot on footpeg
-        const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.38, 8), riderPantsMat);
-        thigh.position.set(sx * 0.18, 0.77, -0.16);
-        thigh.rotation.x = -1.18;
-        thigh.rotation.z = sx * -0.22;
-        const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.052, 0.36, 8), riderPantsMat);
-        shin.position.set(sx * 0.23, 0.56, -0.2);
-        shin.rotation.x = 0.62;
-        const boot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.22), gloveMat);
-        boot.position.set(sx * 0.24, 0.41, -0.29);
-
-        rider.add(upperArm, foreArm, glove, thigh, shin, boot);
+      // High-detail Yamaha YZF-R25 rig; swaps seamlessly to /models/yamaha_r25_v2.glb when loaded.
+      // No fake rider mannequin is added here: the actual player character rides this bike via IK.
+      const rig = buildYamahaR25Rig(colorHex, shadowTex);
+      this.motoRig = rig;
+      for (const m of rig.paintMaterials) {
+        this.paintMaterials.push(m);
       }
-
-      rider.add(pelvis, torso, spineStripe, helmet, visor, crest);
-      rider.visible = false;
-      this.riderGroup = rider;
-      this.bodyTiltGroup.add(rider);
-
-      // Dual brushed-steel angled exhausts
-      for (const sx of [-1, 1]) {
-        const exhaust = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.048, 0.062, 0.62, 10).rotateX(Math.PI * 0.5),
-          chrome
-        );
-        exhaust.position.set(sx * 0.21, 0.46, -0.56);
-        exhaust.rotation.x = -0.22;
-        this.bodyTiltGroup.add(exhaust);
-
-        // Side engine slider / mirror stalk
-        const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.03), trim);
-        stalk.position.set(sx * 0.24, 0.95, 0.5);
-        stalk.rotation.z = sx * -0.45;
-        this.bodyTiltGroup.add(stalk);
-        const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.04), paint);
-        mirror.position.set(sx * 0.3, 1.0, 0.5);
-        this.bodyTiltGroup.add(mirror);
-      }
-
-      // Rear fender hugger + license plate
-      const hugger = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.38), trim);
-      hugger.position.set(0, 0.68, -0.96);
-      hugger.rotation.x = 0.55;
-      this.bodyTiltGroup.add(hugger);
-      this.addLicensePlate(this.bodyTiltGroup, 'UC 34 R1', 0, 0.63, -1.12, false, 0.52);
-
-      // Tinted curved windscreen
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.035), glass);
-      shield.position.set(0, 0.98, 0.54);
-      shield.rotation.x = -0.62;
-      this.bodyTiltGroup.add(shield);
-
-      // Split LED headlights & sleek tail light bar
-      for (const sx of [-1, 1]) {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.06), this.headLightMat);
-        hl.position.set(sx * 0.11, 0.72, 0.73);
-        this.bodyTiltGroup.add(hl);
-      }
-      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.05), this.brakeLightMat);
-      bl.position.set(0, 0.84, -1.01);
-      this.bodyTiltGroup.add(bl);
-
-      // Handlebar pivot with dual chrome front forks turning together
-      this.handlebarPivot.position.set(0, 0.9, 0.46);
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.76, 8).rotateZ(Math.PI * 0.5), trim);
-      this.handlebarPivot.add(bar);
-      for (const sx of [-1, 1]) {
-        const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.022, 0.64, 8), chrome);
-        fork.position.set(sx * 0.11, -0.28, 0.15);
-        fork.rotation.x = -0.44;
-        this.handlebarPivot.add(fork);
-      }
-      const fwPivot = new THREE.Group();
-      fwPivot.position.set(0, -0.56, 0.28);
-      const fw = this.createWheel(0.34, 0.14);
-      fwPivot.add(fw);
-      this.wheels.push(fw);
-      this.handlebarPivot.add(fwPivot);
-      this.bodyTiltGroup.add(this.handlebarPivot);
-
-      const rw = this.createWheel(0.35, 0.2);
-      rw.position.set(0, 0.35, -0.74);
-      this.wheels.push(rw);
-      this.bodyTiltGroup.add(rw);
-
-      // Single headlight beam cone
-      const beam = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 16), this.headBeamMat);
-      beam.rotation.x = -Math.PI / 2;
-      beam.position.set(0, 0.18, 8.8);
-      this.headBeams.push(beam);
-      this.group.add(beam);
-
-      const shadow = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.4, 2.7),
-        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.55 })
-      );
-      shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.04;
-      this.group.add(shadow);
+      this.group.add(rig.root);
       return;
     }
 
@@ -849,43 +672,107 @@ export class DrivableVehicle {
     }
 
     // Rotate wheels & steer front wheel pivots/handlebars
-    const wheelSpin = (this.speed * frameDt) / 0.37;
-    for (let i = 0; i < this.wheels.length; i++) {
-      this.wheels[i].rotation.x += wheelSpin;
-    }
-    for (let i = 0; i < this.frontWheelPivots.length; i++) {
-      this.frontWheelPivots[i].rotation.y = this.steerAngle * 0.78;
-    }
-    this.handlebarPivot.rotation.y = this.steerAngle * 0.82;
-
-    // Update motorcycle rider visibility dynamically when mounted
-    if (this.riderGroup) {
-      this.riderGroup.visible = this.occupied;
-    }
-
-    // Headlights & brake lights (with flicker / dim on severe crash damage)
     this.damageFlickerClock += frameDt;
     const braking = (this.occupied && (brake > 0.1 || handbrake)) || (!this.occupied && Math.abs(this.speed) > 0.5);
-    this.brakeLightMat.emissiveIntensity = braking ? 3.0 : 0.32 + nightFactor * 0.6;
+    const brakeIntensity = braking ? 3.0 : 0.32 + nightFactor * 0.6;
     const dmgRatio = 1 - this.health / 100;
     const flicker = this.health < 35 && Math.sin(this.damageFlickerClock * 28) > 0.35 ? 0.12 : 1.0;
-    this.headLightMat.emissiveIntensity = (0.4 + nightFactor * 2.8) * Math.max(0.25, 1 - dmgRatio * 0.65) * flicker;
-    this.headBeamMat.opacity =
+    const headIntensity = (0.4 + nightFactor * 2.8) * Math.max(0.25, 1 - dmgRatio * 0.65) * flicker;
+    const beamOpacity =
       this.occupied && nightFactor > 0.25
         ? (nightFactor - 0.25) * 0.21 * Math.max(0.25, 1 - dmgRatio * 0.65) * flicker
         : 0;
+
+    if (this.motoRig) {
+      const rig = this.motoRig;
+      const frontSpin = (this.speed * frameDt) / Math.max(0.15, rig.frontWheelRadius);
+      const rearSpin = (this.speed * frameDt) / Math.max(0.15, rig.rearWheelRadius);
+      rig.frontWheelPivot.rotation.x += frontSpin;
+      rig.rearWheelPivot.rotation.x += rearSpin;
+      rig.frontForkPivot.rotation.y = this.steerAngle * 0.72;
+      rig.frontSliderPivot.position.y = THREE.MathUtils.damp(
+        rig.frontSliderPivot.position.y,
+        THREE.MathUtils.clamp(-accel * 0.0028, -0.055, 0.04),
+        10,
+        frameDt
+      );
+      rig.swingarmPivot.rotation.x = THREE.MathUtils.damp(
+        rig.swingarmPivot.rotation.x,
+        THREE.MathUtils.clamp(accel * 0.0032, -0.045, 0.05),
+        9,
+        frameDt
+      );
+      rig.headLightMat.emissiveIntensity = headIntensity;
+      rig.drlMat.emissiveIntensity = Math.max(0.45, headIntensity * 0.75);
+      rig.brakeLightMat.emissiveIntensity = brakeIntensity;
+      rig.headBeamMat.opacity = beamOpacity;
+
+      if (this.occupied) {
+        const kmh = Math.abs(this.speed * 3.6);
+        const gear = this.getGearLabel();
+        const rpmNorm = gear === 'N' ? 0.14 : THREE.MathUtils.clamp((kmh % 36) / 36 * 0.72 + 0.26, 0.2, 0.98);
+        const tempC = 72 + Math.min(34, kmh * 0.16);
+        rig.updateDashboard(kmh, gear, rpmNorm, tempC, nightFactor > 0.35);
+      }
+    } else {
+      const wheelSpin = (this.speed * frameDt) / 0.37;
+      for (let i = 0; i < this.wheels.length; i++) {
+        this.wheels[i].rotation.x += wheelSpin;
+      }
+      for (let i = 0; i < this.frontWheelPivots.length; i++) {
+        this.frontWheelPivots[i].rotation.y = this.steerAngle * 0.78;
+      }
+      this.handlebarPivot.rotation.y = this.steerAngle * 0.82;
+    }
+
+    // Headlights & brake lights (with flicker / dim on severe crash damage)
+    this.brakeLightMat.emissiveIntensity = brakeIntensity;
+    this.headLightMat.emissiveIntensity = headIntensity;
+    this.headBeamMat.opacity = beamOpacity;
 
     this.syncTransform();
     return { impact, isDrifting, isOffroad };
   }
 
-  public syncRiderAppearance(appearance: CharacterAppearance): void {
-    if (!this.riderJacketMat || !this.riderPantsMat || !this.riderAccentMat) return;
-    const preset = OUTFIT_PRESETS.find((p) => p.id === appearance.outfitId) ?? OUTFIT_PRESETS[0];
-    const accent = ACCENT_SWATCHES.find((a) => a.id === appearance.accentId) ?? ACCENT_SWATCHES[0];
-    this.riderJacketMat.color.setHex(preset.jacketHex);
-    this.riderPantsMat.color.setHex(preset.pantsHex);
-    this.riderAccentMat.color.setHex(accent.hex);
+  public syncRiderAppearance(_appearance: CharacterAppearance): void {
+    // PlayerController renders the actual character directly on motorcycles; no fake mannequin to tint.
+  }
+
+  public async loadMotorcycleModel(maxAnisotropy = 4): Promise<boolean> {
+    if (!this.motoRig || this.motoGlbLoading || this.disposed) return false;
+    if (this.motoRig.sourceKind === 'glb') return true;
+    this.motoGlbLoading = true;
+    try {
+      const res = await tryAttachYamahaR25Glb(this.motoRig, maxAnisotropy);
+      return res.loaded;
+    } finally {
+      this.motoGlbLoading = false;
+    }
+  }
+
+  public getMotoRiderTargets(out: MotoRiderTargets): boolean {
+    if (!this.motoRig) return false;
+    const rig = this.motoRig;
+    this.group.updateMatrixWorld(true);
+    rig.seatAnchor.getWorldPosition(out.hips);
+    rig.leftGripAnchor.getWorldPosition(out.leftHand);
+    rig.rightGripAnchor.getWorldPosition(out.rightHand);
+    rig.leftPegAnchor.getWorldPosition(out.leftFoot);
+    rig.rightPegAnchor.getWorldPosition(out.rightFoot);
+    rig.leanPivot.getWorldQuaternion(out.quat);
+
+    // Project a natural left-foot ground stance point beside the seat when stopped
+    _motoLeftFootScratch.set(0.38, 0, -0.18).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.heading);
+    _motoGroundScratch.set(this.x + _motoLeftFootScratch.x, this.y + 0.04, this.z + _motoLeftFootScratch.z);
+    out.leftGround.copy(_motoGroundScratch);
+    return true;
+  }
+
+  public getRiderEyeWorldPos(out: THREE.Vector3): boolean {
+    if (!this.motoRig) return false;
+    this.group.updateMatrixWorld(true);
+    this.motoRig.riderEyeAnchor.getWorldPosition(out);
+    return true;
   }
 
   /**
@@ -921,8 +808,13 @@ export class DrivableVehicle {
   public syncTransform(): void {
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.heading;
-    this.bodyTiltGroup.rotation.x = this.pitchAngle + this.damagePitchBias;
-    this.bodyTiltGroup.rotation.z = this.rollAngle + this.damageRollBias;
+    if (this.motoRig) {
+      this.motoRig.leanPivot.rotation.z = this.leanAngle + this.damageRollBias;
+      this.motoRig.chassisPivot.rotation.x = this.pitchAngle + this.damagePitchBias;
+    } else {
+      this.bodyTiltGroup.rotation.x = this.pitchAngle + this.damagePitchBias;
+      this.bodyTiltGroup.rotation.z = this.rollAngle + this.damageRollBias;
+    }
   }
 
   public getGearLabel(): string {
@@ -935,5 +827,22 @@ export class DrivableVehicle {
     if (kmh < 148) return '4';
     if (kmh < 185) return '5';
     return '6';
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    if (this.motoRig) {
+      this.motoRig.dispose();
+      this.motoRig = null;
+      return;
+    }
+    this.group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) mat?.dispose();
+      }
+    });
   }
 }

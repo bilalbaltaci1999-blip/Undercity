@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { handleNpcChat, npcChatConfigured } from './server/npcChatHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -159,11 +160,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '12kb' }));
+  app.use(express.json({ limit: '48kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, ttsConfigured: Boolean(audioAi) });
+    res.json({ ok: true, ttsConfigured: Boolean(audioAi), aiChatConfigured: npcChatConfigured });
   });
+
+  app.post('/api/npc-chat', handleNpcChat);
 
   app.post('/api/tts', async (req: Request, res: Response) => {
     const clientIp = (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
@@ -255,8 +258,27 @@ async function startServer(): Promise<void> {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Keep Vite 8 client exports intact while making the HMR WebSocket transport a clean no-op
+    app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) return next();
+        const patched = result.code
+          .replace(
+            'await wsTransport.connect(handlers);',
+            'return; /* HMR WebSocket disabled in middleware mode */'
+          )
+          .replace('await wsTransport.disconnect();', 'return;')
+          .replace('wsTransport.send(data);', 'return;');
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(patched);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {
