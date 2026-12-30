@@ -125,7 +125,7 @@ function parseAndValidateSave(
 
     const merged: SaveDataV2 = {
       version: SAVE_VERSION,
-      savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : Date.now(),
+      savedAt: clampFinite(parsed.savedAt, 0, Date.now() + 24 * 60 * 60 * 1000, Date.now()),
       cash: Math.round(clampFinite(parsed.cash, 0, 99_999_999, defaults.cash)),
       reputation: Math.round(clampFinite(parsed.reputation, 0, 9_999_999, defaults.reputation)),
       health: Math.round(clampFinite(parsed.health, 10, 100, defaults.health)),
@@ -255,8 +255,11 @@ export function persistSaveData(data: SaveDataV2): { ok: boolean; savedAt: numbe
       localStorage.setItem(SAVE_BACKUP_KEY, existingRaw);
     }
 
+    // Normalize runtime data before writing, even if a caller passes malformed values.
+    const normalized = parseAndValidateSave(JSON.stringify(data), createDefaultSave());
+    if (!normalized) return { ok: false, savedAt };
     const payload: SaveDataV2 = {
-      ...data,
+      ...normalized.data,
       version: SAVE_VERSION,
       savedAt,
     };
