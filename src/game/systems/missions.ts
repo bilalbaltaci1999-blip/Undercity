@@ -118,6 +118,23 @@ export const MISSION_DEFS: MissionDef[] = [
       { id: 's3', type: 'deliver', label: 'Paketi Liman iskelesine süre dolmadan ulaştır', x: -2520, z: 2220, radius: 48, timerSec: 360 },
     ],
   },
+  {
+    id: 'm-city-landmark-tour',
+    title: 'Şehrin Nabzı',
+    category: 'exploration',
+    summary: 'Şehrin üç önemli noktasını ziyaret ederek UNDERCITY hakkında daha fazla bilgi topla.',
+    giverName: 'Ayşe',
+    startX: 240,
+    startZ: 2635,
+    rewardCash: 2100,
+    rewardRep: 175,
+    minDiscovered: 4,
+    steps: [
+      { id: 's1', type: 'reach', label: 'Güney Plajı İskelesinden keşfe başla', x: 180, z: 2740, radius: 44 },
+      { id: 's2', type: 'reach', label: 'UNDERCITY Stadyumu çevresini ziyaret et', x: -950, z: 1250, radius: 50 },
+      { id: 's3', type: 'reach', label: 'Doğu Pisti Padok alanına ulaş ve keşfi tamamla', x: 3750, z: -160, radius: 54 },
+    ],
+  },
 ];
 
 export interface MissionStepResult {
