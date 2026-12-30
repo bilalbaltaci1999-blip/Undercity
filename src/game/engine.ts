@@ -400,12 +400,24 @@ export class UndercityEngine {
       if (this.disposed) return;
 
       const total = Math.max(1, pending.length);
+      let failedChunks = 0;
       for (let i = 0; i < pending.length; i++) {
         const item = pending[i];
-        this.world.buildSingleChunk(item.cx, item.cz, cfg.treesPerChunkFactor);
+        try {
+          this.world.buildSingleChunk(item.cx, item.cz, cfg.treesPerChunkFactor);
+        } catch (err) {
+          // One malformed/over-budget chunk must not strand the whole game on its loading screen.
+          failedChunks++;
+          this.guard.recordError(
+            `Chunk ${item.cx},${item.cz}: ${err instanceof Error ? err.message : String(err)}`
+          );
+          console.error('UNDERCITY chunk build failed:', item.cx, item.cz, err);
+        }
         const frac = (i + 1) / total;
         this.loadProgress = Math.round(24 + frac * 54);
-        this.loadStatus = `Şehir bölgeleri yükleniyor (${i + 1}/${total})...`;
+        this.loadStatus = failedChunks > 0
+          ? `Şehir yükleniyor; bazı bölgeler yeniden denenecek (${i + 1}/${total})...`
+          : `Şehir bölgeleri yükleniyor (${i + 1}/${total})...`;
         this.emitHud();
         await nextYield();
         if (this.disposed) return;
@@ -436,25 +448,42 @@ export class UndercityEngine {
       await nextYield();
       if (this.disposed) return;
 
+      // Shader compilation is an optimization only: mobile/WebGL driver failures must not
+      // prevent the already-created world, starter motorcycle, or controls from becoming usable.
       if (!this.isSoftwareGl && !this.contextLost) {
-        this.renderer.compile(this.scene, this.camera);
+        try {
+          this.renderer.compile(this.scene, this.camera);
+        } catch (err) {
+          this.guard.recordError(`Shader warmup: ${err instanceof Error ? err.message : String(err)}`);
+          console.warn('UNDERCITY shader warmup skipped:', err);
+        }
       }
 
-      // Warm up GPU shadow map & render pipeline off-screen behind loading veil so frame 1 is stutter-free
+      // Warm up GPU shadow map & render pipeline behind the loading veil when supported.
       this.loadProgress = 96;
       this.loadStatus = 'İlk kare hazırlanıyor...';
       if (!this.contextLost) {
-        if (this.renderer.shadowMap.enabled) {
-          this.renderer.shadowMap.needsUpdate = true;
+        try {
+          if (this.renderer.shadowMap.enabled) {
+            this.renderer.shadowMap.needsUpdate = true;
+          }
+          this.renderer.render(this.scene, this.camera);
+        } catch (err) {
+          this.guard.recordError(`First frame warmup: ${err instanceof Error ? err.message : String(err)}`);
+          console.warn('UNDERCITY first-frame warmup skipped:', err);
         }
-        this.renderer.render(this.scene, this.camera);
       }
       this.emitHud();
       await nextYield();
       if (this.disposed) return;
 
       if (!this.contextLost) {
-        this.renderer.render(this.scene, this.camera);
+        try {
+          this.renderer.render(this.scene, this.camera);
+        } catch (err) {
+          this.guard.recordError(`Second frame warmup: ${err instanceof Error ? err.message : String(err)}`);
+          console.warn('UNDERCITY second-frame warmup skipped:', err);
+        }
       }
       await nextYield();
       if (this.disposed) return;
