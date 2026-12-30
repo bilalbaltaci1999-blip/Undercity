@@ -29,9 +29,11 @@ export class RuntimeGuard {
   private uptimeSec = 0;
   private onErrorHandler: ((e: ErrorEvent) => void) | null = null;
   private onRejectHandler: ((e: PromiseRejectionEvent) => void) | null = null;
+  private attached = false;
 
   public attach(): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || this.attached) return;
+    this.attached = true;
     this.onErrorHandler = (e: ErrorEvent) => {
       this.recordError(e.message || 'Runtime error');
     };
@@ -70,14 +72,17 @@ export class RuntimeGuard {
    * when performance shifts materially on mobile/tablet GPUs.
    */
   public tickPerf(dt: number, fps: number): number | null {
-    this.uptimeSec += dt;
+    // Clamp bad frame deltas (tab suspension, debugger pauses, invalid values) so
+    // a single stalled frame cannot instantly trigger multiple quality changes.
+    const safeDt = Number.isFinite(dt) ? Math.min(0.25, Math.max(0, dt)) : 0;
+    this.uptimeSec += safeDt;
     if (Number.isFinite(fps) && fps > 0) {
       this.avgFps = this.avgFps * 0.92 + fps * 0.08;
     }
 
     let changed = false;
     if (this.uptimeSec > 4 && this.avgFps < 24 && this.dprScale > 0.65) {
-      this.lowFpsTimer += dt;
+      this.lowFpsTimer += safeDt;
       this.highFpsTimer = 0;
       if (this.lowFpsTimer >= 3.5) {
         this.dprScale = Math.max(0.65, Number((this.dprScale - 0.15).toFixed(2)));
@@ -85,7 +90,7 @@ export class RuntimeGuard {
         changed = true;
       }
     } else if (this.avgFps > 52 && this.dprScale < 1.0) {
-      this.highFpsTimer += dt;
+      this.highFpsTimer += safeDt;
       this.lowFpsTimer = 0;
       if (this.highFpsTimer >= 8.0) {
         this.dprScale = Math.min(1.0, Number((this.dprScale + 0.1).toFixed(2)));
@@ -93,7 +98,7 @@ export class RuntimeGuard {
         changed = true;
       }
     } else {
-      this.lowFpsTimer = Math.max(0, this.lowFpsTimer - dt * 0.5);
+      this.lowFpsTimer = Math.max(0, this.lowFpsTimer - safeDt * 0.5);
     }
 
     if (changed) {
@@ -133,5 +138,6 @@ export class RuntimeGuard {
     if (this.onRejectHandler) window.removeEventListener('unhandledrejection', this.onRejectHandler);
     this.onErrorHandler = null;
     this.onRejectHandler = null;
+    this.attached = false;
   }
 }
