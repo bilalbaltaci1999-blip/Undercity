@@ -100,6 +100,24 @@ export const MISSION_DEFS: MissionDef[] = [
       { id: 's2', type: 'deliver', label: 'Kargoyu Merkez Garaj önüne bırak', x: 42, z: -38, radius: 38, timerSec: 220 },
     ],
   },
+  {
+    id: 'm-night-coast-express',
+    title: 'Gece Vardiyası: Sahil Ekspresi',
+    category: 'delivery',
+    summary: 'Gece teslimatını Modifiye Atölyesinden başlat, sahil deposundan paketi al ve Liman iskelesine süre dolmadan ulaştır.',
+    giverName: 'Mert',
+    startX: 1120,
+    startZ: 160,
+    rewardCash: 2750,
+    rewardRep: 210,
+    requiresMissionId: 'm-welcome-drive',
+    repeatable: true,
+    steps: [
+      { id: 's1', type: 'reach', label: 'Modifiye Atölyesindeki gece vardiyasını başlat', x: 1120, z: 160, radius: 36 },
+      { id: 's2', type: 'pickup', label: 'Güney Plajı teslimat deposundan paketi al', x: 240, z: 2635, radius: 44 },
+      { id: 's3', type: 'deliver', label: 'Paketi Liman iskelesine süre dolmadan ulaştır', x: -2520, z: 2220, radius: 48, timerSec: 360 },
+    ],
+  },
 ];
 
 export interface MissionStepResult {
